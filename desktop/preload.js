@@ -52,6 +52,8 @@ contextBridge.exposeInMainWorld('homeApi', {
   jiraStart: opts => ipcRenderer.invoke('jira:start', opts),
   repoBranches: repo => ipcRenderer.invoke('jira:branches', repo),
   jiraIssue: key => ipcRenderer.invoke('jira:issue', key),
+  jiraTransitions: key => ipcRenderer.invoke('jira:repo:transitions', key),
+  jiraTransition: (key, id) => ipcRenderer.invoke('jira:repo:transition', key, id),
   jiraBoards: fresh => ipcRenderer.invoke('jira:boards', !!fresh),
   jiraBacklog: (board, fresh) => ipcRenderer.invoke('jira:backlog', board, !!fresh),
   // clone
@@ -59,6 +61,10 @@ contextBridge.exposeInMainWorld('homeApi', {
   clonePickParent: start => ipcRenderer.invoke('clone:pickParent', start),
   clone: opts => ipcRenderer.invoke('clone:run', opts),
   onCloneProgress: cb => ipcRenderer.on('clone:progress', (_, text) => cb(text)),
+  // setup checks (bottom bar): git / Python / WSL; the bar's height keeps repo views above it
+  envCheck: fresh => ipcRenderer.invoke('env:check', !!fresh),
+  envSeen: key => ipcRenderer.invoke('env:seen', key),
+  envInset: px => ipcRenderer.invoke('env:inset', px),
 });
 
 // GitHub pull requests in repo views (branch badges, Create pull request); main.js refuses Home
@@ -66,6 +72,7 @@ contextBridge.exposeInMainWorld('pullRequests', {
   list: (refs, fresh) => ipcRenderer.invoke('pr:list', refs, !!fresh),
   defaults: ref => ipcRenderer.invoke('pr:defaults', ref),
   create: opts => ipcRenderer.invoke('pr:create', opts),
+  compare: opts => ipcRenderer.invoke('pr:compare', opts),
 });
 
 // Jira in repository views (main.js answers only repo views): the checked-out branch's issue,

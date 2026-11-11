@@ -1,8 +1,10 @@
 import { layout } from './layout.js';
 import { parseConflicts, choose, buildResult } from './conflict.js';
-import { ciInit, ciWatch, ciDecorate } from './ci.js';
+import { ciInit, ciWatch, ciDecorate, ciPanel } from './ci.js';
 import { initJira, jiraRefresh, jiraSidebar, jiraCard, jiraPrefill, jiraOnlyPrefix, jiraAfterPush } from './jira.js';
 import { initOpenIn } from './openin.js';
+import { markdown } from './markdown.js';
+import { diffHtml } from './diffview.js';
 
 const ROW = 28, LANE = 16, PAD = 14, PAGE = 1500;
 const DESKTOP = !!(window.gitGraph && window.gitGraph.desktop); // running inside the Electron shell
@@ -14,7 +16,9 @@ const COLORS = ['#4ea1ff', '#f78c40', '#57c785', '#e05d9e', '#b388ff', '#e2b340'
 const S = {
   commits: [], rows: [], idx: new Map(), refs: [], state: null, sel: null, hasMore: false,
   matches: [], mset: new Set(), mi: -1, dtok: 0, ftok: 0, fp: null, devfp: null, loading: false,
-  detail: null, closed: new Set(), sbq: '', selT: 0, offline: false,
+  // sidebar sections folded (remembered; at first only Local is open)
+  closed: (() => { try { const v = localStorage.getItem('gg:sbClosed'); return new Set(v != null ? JSON.parse(v) : ['remote', 'tags', 'stashes']); } catch { return new Set(['remote', 'tags', 'stashes']); } })(),
+  detail: null, sbPanel: null, sbq: '', selT: 0, offline: false,
   busy: null, // name of the running write action (one at a time)
   draft: { summary: '', desc: '', amend: false }, // commit message survives refreshes
   pullMode: (() => { try { return localStorage.getItem('gg:pullMode') || 'ff'; } catch { return 'ff'; } })(),
@@ -178,7 +182,7 @@ function refsHtml(refs, ci, max = 3) {
 
 function rowHtml(i) {
   const c = S.commits[i], r = S.rows[i];
-  const cls = 'row cols' + (c.h === S.sel ? ' sel' : '') + (S.mset.has(i) ? ' hit' : '') + (c.wip ? ' wip' : '');
+  const cls = 'row cols' + (c.h === S.sel ? ' sel' : '') + (S.mset.has(i) ? ' hit' : '') + (c.wip ? ' wip' : '') + (c.h === S.flash ? ' flash' : '');
   if (c.wip) {
     const n = S.state.dirty, op = S.state.op ? `<span class="opflag">${S.state.op.toUpperCase()}</span> ` : '';
     return `<div class="${cls}" data-i="${i}" style="top:${i * ROW}px"><div></div><div class="msg">${op}<span class="subj">// WIP · ${n} changed file${n == 1 ? '' : 's'}</span></div><div></div><div></div><div></div></div>`;
@@ -274,7 +278,9 @@ function setPinned(on) {
 function setFileTree(on) {
   S.fileTree = on;
   try { on ? localStorage.setItem('gg:fileTree', '1') : localStorage.removeItem('gg:fileTree'); } catch { /* storage unavailable */ }
-  if (S.detail) showDetail(S.detail.wip ? 'WIP' : S.detail.h); else refreshDrawerHead();
+  if (S.detail) return showDetail(S.detail.wip ? 'WIP' : S.detail.h);
+  if (prOpen()) renderCompare(); // the pull request form's files
+  refreshDrawerHead();
 }
 function setDrawerWidth(w, save) {
   S.dw = Math.round(Math.max(340, Math.min(w, innerWidth - 320, 1100)));
@@ -290,23 +296,25 @@ function setSideWidth(w, save) {
   schedule();
 }
 // top bar: what is shown, short hash + copy, file view, pin, close
+const dbtn = (act, icon, title, on) => `<button class="ib${on ? ' on' : ''}" data-dact="${act}" title="${title}">${icon}</button>`;
+const pinTitle = () => S.pinned ? 'Unpin: float over the graph' : 'Pin beside the graph';
+const treeTitle = () => S.fileTree ? 'Show files as a list' : 'Show files as a folder tree';
+// pin + close: the end of every drawer's top bar (commit, pull request, Jira ticket)
+const drawerBtns = () => dbtn('pin', IC.pin, pinTitle(), S.pinned) + dbtn('close', IC.x, 'Close (Esc)');
 function drawerHead(kind, h) {
-  const b = (act, icon, title, on) => `<button class="ib${on ? ' on' : ''}" data-dact="${act}" title="${title}">${icon}</button>`;
   return `<div class="dhead"><span class="dkind">${kind}</span>`
     + (h ? `<code class="dsha" title="${h}">${h.slice(0, 7)}</code><button class="ib" data-copy="${h}" title="Copy full hash">${IC.copy}</button>` : '')
     + '<span class="sp"></span>'
-    + b('tree', IC.tree, S.fileTree ? 'Show files as a list' : 'Show files as a folder tree', S.fileTree)
-    + b('pin', IC.pin, S.pinned ? 'Unpin: float over the graph' : 'Pin beside the graph', S.pinned)
-    + b('close', IC.x, 'Close (Esc)')
+    + dbtn('tree', IC.tree, treeTitle(), S.fileTree)
+    + drawerBtns()
     + '</div>';
 }
 function refreshDrawerHead() {
   const h = $('#detail .dhead');
   if (!h) return;
-  h.querySelector('[data-dact="tree"]').classList.toggle('on', S.fileTree);
-  h.querySelector('[data-dact="pin"]').classList.toggle('on', S.pinned);
-  h.querySelector('[data-dact="pin"]').title = S.pinned ? 'Unpin: float over the graph' : 'Pin beside the graph';
-  h.querySelector('[data-dact="tree"]').title = S.fileTree ? 'Show files as a list' : 'Show files as a folder tree';
+  const pin = h.querySelector('[data-dact="pin"]'), tree = h.querySelector('[data-dact="tree"]');
+  if (pin) { pin.classList.toggle('on', S.pinned); pin.title = pinTitle(); }
+  if (tree) { tree.classList.toggle('on', S.fileTree); tree.title = treeTitle(); }
 }
 function setDetailEmpty(msg, err) {
   $('#detail').innerHTML = drawerHead('') + `<div class="empty${err ? ' err' : ''}">${esc(msg)}</div>`;
@@ -819,35 +827,6 @@ function renderActions() {
 
 // ------------------------------------------------------------------ diff overlay
 
-function diffHtml(t) {
-  if (!t || !t.trim()) return '<div class="empty">No textual changes</div>';
-  const L = t.split('\n');
-  if (L[L.length - 1] === '') L.pop();
-  if (L.length > 60000) L.length = 60000;
-  let o = 0, n = 0, inH = false;
-  const out = [];
-  const meta = l => out.push(`<tr class="mt"><td class="ln"></td><td class="ln"></td><td>${esc(l)}</td></tr>`);
-  for (const l of L) {
-    if (l.startsWith('diff ')) { inH = false; continue; }
-    if (l.startsWith('@@')) {
-      inH = true;
-      const m = /^@@ -(\d+)(?:,\d+)? \+(\d+)/.exec(l);
-      if (m) { o = +m[1]; n = +m[2]; }
-      out.push(`<tr class="hk"><td class="ln"></td><td class="ln"></td><td>${esc(l)}</td></tr>`);
-      continue;
-    }
-    if (!inH) {
-      if (/^(Binary files|new file mode|deleted file mode|old mode|new mode|similarity index|rename from|rename to|copy from|copy to)/.test(l)) meta(l);
-      continue;
-    }
-    const ch = l[0], s = esc(l.slice(1));
-    if (ch === '+') out.push(`<tr class="ad"><td class="ln"></td><td class="ln">${n++}</td><td><span class="sg">+</span>${s}</td></tr>`);
-    else if (ch === '-') out.push(`<tr class="dl"><td class="ln">${o++}</td><td class="ln"></td><td><span class="sg">-</span>${s}</td></tr>`);
-    else if (ch === '\\') meta(l);
-    else out.push(`<tr><td class="ln">${o++}</td><td class="ln">${n++}</td><td><span class="sg"> </span>${s}</td></tr>`);
-  }
-  return `<table class="dt">${out.join('')}</table>`;
-}
 async function openDiff(fi) {
   const d = S.detail, f = d && d.files[fi];
   if (!f) return;
@@ -865,7 +844,7 @@ async function openDiff(fi) {
   try {
     const r = await api('/api/diff?' + q);
     if (t !== S.ftok) return;
-    body.innerHTML = diffHtml(r.diff) + (r.truncated ? '<div class="empty">Diff truncated (too large)</div>' : '');
+    body.innerHTML = diffHtml(r.diff, f.path) + (r.truncated ? '<div class="empty">Diff truncated (too large)</div>' : '');
   } catch (e) { if (t === S.ftok) body.innerHTML = `<div class="empty err">${esc(e.message)}</div>`; }
 }
 // ------------------------------------------------------------------ conflict editor
@@ -990,7 +969,11 @@ function closeDiff() {
 function renderSidebar() {
   if (drag) { S.sidebarPending = true; return; } // re-rendering would cancel the drag in progress
   const q = S.sbq.toLowerCase(), ok = r => !q || r.name.toLowerCase().includes(q);
-  const item = r => `<div class="sb-item${r.current ? ' cur' : ''}${S.idx.has(r.target) ? '' : ' off'}" data-t="${r.target}" data-kind="${r.type}" data-name="${esc(r.name)}"${r.type === 'tag' ? '' : ' draggable="true"'} title="${esc(r.name)}${r.upstream ? ' → ' + esc(r.upstream) : ''}${r.type === 'tag' ? '' : '\nDouble-click to check out, drag onto a branch to merge, right-click for more'}"><span class="nm">${esc(r.short)}</span>${prBadge(r)}<span class="ab">${r.gone ? 'gone' : (r.ahead ? '↑' + r.ahead : '') + (r.behind ? ' ↓' + r.behind : '')}</span></div>`;
+  const item = r => {
+    const br = r.type !== 'tag', open = br && S.sbPanel === `${r.type}:${r.name}`;
+    return `<div class="sb-item${r.current ? ' cur' : ''}${S.idx.has(r.target) ? '' : ' off'}${open ? ' open' : ''}" data-t="${r.target}" data-kind="${r.type}" data-name="${esc(r.name)}"${br ? ' draggable="true"' : ''} title="${esc(r.name)}${r.upstream ? ' → ' + esc(r.upstream) : ''}${br ? '\nClick for details, double-click to check out, drag onto a branch to merge, right-click for more' : ''}">`
+      + `<span class="nm">${esc(r.short)}</span>${prBadge(r)}<span class="ab">${r.gone ? 'gone' : (r.ahead ? '↑' + r.ahead : '') + (r.behind ? ' ↓' + r.behind : '')}</span></div>`;
+  };
   const sec = (key, title, list, inner) => `<details data-k="${key}"${S.closed.has(key) ? '' : ' open'}><summary>${title}<span class="cnt">${list.length}</span></summary>${inner}</details>`;
   const loc = S.refs.filter(r => r.type === 'branch' && ok(r));
   const rem = S.refs.filter(r => r.type === 'remote' && ok(r));
@@ -1003,10 +986,86 @@ function renderSidebar() {
     + sec('remote', 'Remote', rem, Object.keys(byRem).map(k => `<div class="sb-sub">${esc(k)}</div>` + byRem[k].map(item).join('')).join(''))
     + sec('tags', 'Tags', tags, tags.map(item).join(''))
     + sec('stashes', 'Stashes', S.stashes, S.stashes.map(s => `<div class="sb-item stash${S.detail && S.detail.h === s.h ? ' on' : ''}" data-stash="${s.index}" title="${esc(s.msg)}\n${absd(s.t)}\nClick to view, double-click to apply, right-click for more"><span class="nm">${esc(s.msg.replace(/^(WIP on|On) [^:]*: /, ''))}</span><span class="ab">${rel(s.t)}</span></div>`).join(''));
-  ciDecorate('side');
-  jiraSidebar(); // Jira status dots
   side.scrollTop = scroll;
+  renderBranchPanel();
+  ciDecorate('side');
+  jiraSidebar(); // the panel's Jira line
   if (focused) { const i = $('#sbq'); i.focus(); i.setSelectionRange(i.value.length, i.value.length); }
+}
+// ------------------------------------------------------------------ branch panel
+
+/*
+ * Click a branch in the sidebar: its details in a panel beside the sidebar, level with the
+ * branch. Click it again, press Esc or click elsewhere to close. Its pull request comes from here;
+ * the CI and Jira lines are filled by ci.js / jira.js (ciDecorate, jiraSidebar).
+ */
+const BP = (() => {
+  const el = document.createElement('aside');
+  el.id = 'sbpanel';
+  el.hidden = true;
+  document.body.appendChild(el);
+  return el;
+})();
+const panelRef = () => { if (!S.sbPanel) return null; const [kind, ...n] = S.sbPanel.split(':'); return findRef(kind, n.join(':')); };
+function renderBranchPanel() {
+  const r = panelRef();
+  if (!r) { S.sbPanel = null; BP.hidden = true; BP.innerHTML = ''; return; }
+  const kind = r.type === 'remote' ? 'Remote branch' : r.current ? 'Checked out' : 'Local branch';
+  BP.innerHTML = `<div class="sbp-head"><span class="sbp-kind">${kind}</span><button class="ib" data-sbclose title="Close (Esc)">`
+    + '<svg class="ic" viewBox="0 0 16 16"><path d="M4 4l8 8M12 4l-8 8" fill="none" stroke="currentColor" stroke-width="1.6"/></svg></button>'
+    + `<div class="sbp-name" title="${esc(r.name)}">${esc(r.short)}</div></div>` + branchMore(r);
+  BP.hidden = false;
+  placeBranchPanel();
+  ciPanel(r.target); // remote branches' checks are only asked for now (local ones come with the page)
+}
+/** Level with its branch in the sidebar, kept inside the window. */
+function placeBranchPanel() {
+  if (BP.hidden) return;
+  const it = [...document.querySelectorAll('#side .sb-item.open')][0], side = $('#side').getBoundingClientRect();
+  BP.style.left = side.right + 8 + 'px';
+  const want = it ? it.getBoundingClientRect().top - 10 : side.top + 8;
+  BP.style.top = Math.max(side.top + 4, Math.min(want, innerHeight - BP.offsetHeight - 10)) + 'px';
+}
+function closeBranchPanel() {
+  if (!S.sbPanel) return;
+  S.sbPanel = null;
+  renderSidebar();
+}
+BP.addEventListener('click', e => {
+  if (e.target.closest('[data-sbclose]')) return closeBranchPanel();
+  if (e.target.closest('[data-jopen]')) return setTimeout(closeBranchPanel, 0); // the ticket opens in the drawer (jira.js)
+  if (e.target.closest('[data-prcreate]')) { const r = panelRef(); closeBranchPanel(); if (r) openPrDrawer(r); }
+});
+// elsewhere: close (not for its own menus: Move to… and the checks popover)
+document.addEventListener('mousedown', e => {
+  if (!S.sbPanel || e.target.closest('#sbpanel, #ctx, #cipop, #side .sb-item[data-kind="branch"], #side .sb-item[data-kind="remote"]')) return;
+  closeBranchPanel();
+});
+$('#side').addEventListener('scroll', placeBranchPanel);
+addEventListener('resize', placeBranchPanel);
+
+function branchMore(r) {
+  let h = `<div class="sb-more" data-for="${esc(r.type + ':' + r.name)}" data-t="${r.target}">`;
+  if (PR.on && !PR.done) h += sbmRow(PR_IC, 'Pull request', '<span class="sbm-load"><i class="sbm-spin"></i>Loading pull request…</span>');
+  else if (PR.on && PR.github) {
+    const p = prOf(r), onGithub = r.type === 'remote' || (r.upstream && !r.gone), live = p && (p.state === 'open' || p.state === 'draft');
+    const create = !live && onGithub && !(S.state && S.state.readOnly) ? '<button class="sbm-lnk" data-prcreate>Create pull request…</button>' : '';
+    let v;
+    if (p) {
+      const tip = `#${p.number} ${p.state} · ${p.head.ref} → ${p.base.ref}${p.author ? ' · by ' + p.author : ''}\nOpen on GitHub`;
+      const labels = (p.labels || []).map(l => `<span class="sbm-label"${l.color ? ` style="--lc:#${l.color}"` : ''}>${esc(l.name)}</span>`).join('');
+      v = `<a href="${esc(p.url)}" target="_blank" class="sbm-pr" title="${esc(tip)}"><span class="prb ${p.state}">${p.number} · ${esc(p.state)}</span><span class="sbm-t">${esc(p.title)}</span></a>`
+        + `<span class="sbm-sub">into <b>${esc(p.base.ref)}</b>${create ? ' · ' + create : ''}</span>`
+        + (p.reviewers && p.reviewers.length ? `<span class="sbm-sub">Review requested: ${p.reviewers.map(n => `<b>${esc(n)}</b>`).join(', ')}</span>` : '')
+        + (labels ? `<span class="sbm-labels">${labels}</span>` : '');
+    } else v = `<span><span class="mut">No pull request</span>${create ? ' · ' + create : ''}</span>`;
+    h += sbmRow(PR_IC, 'Pull request', v);
+  }
+  return h + '<div class="sbm-ci"></div><div class="sbm-jira"></div></div>';
+}
+/** One line of a branch's details: an icon (its name on hover) and what it says. ci.js and jira.js build theirs alike. */
+function sbmRow(icon, label, v) {
+  return `<div class="sbm-row"><span class="sbm-ic" title="${esc(label)}">${icon}</span><div class="sbm-v">${v}</div></div>`;
 }
 function renderHeader() {
   const st = S.state;
@@ -1023,7 +1082,7 @@ const PR = { on: DESKTOP && !!window.pullRequests, prs: {}, github: false, sig: 
 const PR_IC = '<svg class="ic" viewBox="0 0 16 16"><g fill="none" stroke="currentColor" stroke-width="1.4"><circle cx="4" cy="3.5" r="1.6"/><circle cx="4" cy="12.5" r="1.6"/><circle cx="12" cy="12.5" r="1.6"/><path d="M4 5.1v5.8M12 10.9V6.5a2 2 0 0 0-2-2H7.8"/><path d="M9.3 3 7.8 4.5 9.3 6" stroke-linejoin="round"/></g></svg>';
 const prOf = r => PR.prs[`${r.type}:${r.name}`];
 function prBadge(r) {
-  const p = PR.on && (r.type === 'branch' || r.type === 'remote') && prOf(r);
+  const p = PR.on && r.type === 'remote' && prOf(r); // local branches: in their details (click)
   if (!p) return '';
   const tip = `Pull request #${p.number} (${p.state}): ${p.title}\n${p.head.ref} → ${p.base.ref}${p.author ? ' · by ' + p.author : ''}\nClick to open on GitHub`;
   return `<a class="prb ${p.state}" data-pr href="${esc(p.url)}" target="_blank" draggable="false" title="${esc(tip)}">${PR_IC}${p.number}</a>`;
@@ -1043,6 +1102,7 @@ async function loadPrs(fresh) {
     if (r && r.ok) Object.assign(PR, { prs: r.prs, github: r.github });
     else if (r && r.notConnected) Object.assign(PR, { prs: {}, github: false });
     else if (r && !PR.warned) { PR.warned = true; toast(`Pull requests: ${lastLine(r.error)}`); }
+    PR.done = true; // the first answer is in: no more "Loading…"
     renderSidebar();
   })();
   try { await PR.loading; } finally { PR.loading = null; }
@@ -1078,21 +1138,29 @@ function toastAction(m, label, fn, ms = 8000) {
   clearTimeout(toast.t); toast.t = setTimeout(() => t.style.display = 'none', ms);
 }
 
-// The Create pull request drawer: base repository (a fork's parent first) and branch, title,
-// description, draft. Title and description come from the Jira issue in the branch name if any.
-const PD = { ref: null, data: null, busy: false, tok: 0 };
+// The Create pull request form, in the drawer (pin, resize and Esc like a commit): base repository
+// (a fork's parent first) and branch, title, description (the repository's pull request template,
+// Write / Preview), draft; below it the commits and changed files the pull request would hold
+// (GitHub's compare), each file's diff in the diff view. Title and description start from the
+// Jira issue in the branch name if any.
+const PD = { ref: null, data: null, busy: false, tok: 0, auto: '', tplSel: '', cmp: null, ctok: 0 };
+const prOpen = () => !!$('#detail .prpanel');
+function prPanel(body) {
+  const sub = PD.ref.type === 'remote' ? PD.ref.name : PD.ref.short;
+  return `<div class="prpanel" data-tok="${PD.tok}"><div class="dhead"><span class="dkind">New pull request</span>`
+    + `<code class="dsha" title="${esc(sub)}">${esc(sub)}</code><span class="sp"></span>`
+    + `<button class="ib" data-prreload title="Compare again with GitHub">↻</button>${dbtn('tree', IC.tree, treeTitle(), S.fileTree)}${drawerBtns()}</div>`
+    + `<div class="prmain" id="prbody">${body}</div><div id="prcmp"></div>`
+    + '<div class="prfoot"><span class="prerr" id="prerr"></span><button class="btn" id="prcancel">Cancel</button>'
+    + '<button class="btn primary" id="prgo" title="Create pull request (Ctrl+Enter)" disabled>Create pull request</button></div></div>';
+}
 async function openPrDrawer(r) {
   const tok = ++PD.tok;
-  Object.assign(PD, { ref: { type: r.type, name: r.name, short: r.short, remote: r.remote, upstream: r.upstream, gone: r.gone }, data: null, busy: false });
-  $('#prsub').textContent = r.type === 'remote' ? r.name : r.short;
-  $('#prbody').innerHTML = '<div class="mut prwait">Asking GitHub…</div>';
-  $('#prerr').textContent = '';
-  $('#prgo').disabled = true;
-  $('#prd').hidden = false;
-  requestAnimationFrame(() => document.body.classList.add('prd-open'));
+  Object.assign(PD, { ref: { type: r.type, name: r.name, short: r.short, remote: r.remote, upstream: r.upstream, gone: r.gone }, data: null, busy: false, cmp: null });
+  showPanel(prPanel('<div class="mut prwait">Asking GitHub…</div>'));
   let d;
   try { d = await window.pullRequests.defaults(PD.ref); } catch (e) { d = { ok: false, error: e.message }; }
-  if (tok !== PD.tok || $('#prd').hidden) return;
+  if (tok !== PD.tok || !$(`#detail .prpanel[data-tok="${tok}"]`)) return;
   if (!d || !d.ok) {
     $('#prbody').innerHTML = `<div class="prerr">${esc(d && d.notConnected ? 'Connect GitHub on Home (Integrations) first.' : (d && d.error) || 'GitHub did not answer.')}</div>`;
     return;
@@ -1105,14 +1173,21 @@ async function openPrDrawer(r) {
       : `<div class="prfrom"><code class="bn">${esc(t0.slug)}</code></div>`}</div>`
     + '<div class="prf"><label for="prbase">Base branch</label><select id="prbase"></select></div>'
     + `<div class="prf"><label for="prtitle">Title</label><input id="prtitle" autocomplete="off" value="${esc(d.title)}"></div>`
-    + `<div class="prf"><label for="prdesc">Description</label><textarea id="prdesc" rows="9" placeholder="What changed and why (Markdown)">${esc(d.body)}</textarea></div>`
+    + '<div class="prf"><div class="prtabs"><label for="prdesc">Description</label>'
+    + '<select id="prtpl" class="prtpl" title="The repository\'s pull request template" hidden></select><span class="sp"></span>'
+    + '<button class="prtab on" data-prtab="write" title="Write (Ctrl+Shift+P switches)">Write</button><button class="prtab" data-prtab="preview" title="Preview (Ctrl+Shift+P switches)">Preview</button></div>'
+    + '<textarea id="prdesc" rows="9" placeholder="What changed and why (Markdown)"></textarea>'
+    + '<div class="rich prprev" id="prprev" tabindex="0" hidden></div></div>'
     + '<label class="chk"><input type="checkbox" id="prdraft"> Create as a draft</label>'
-    + (d.issue ? `<div class="mut prjira">Title and description from Jira <a href="${esc(d.issue.url)}" target="_blank">${esc(d.issue.key)}</a></div>` : '');
+    + (d.issue ? `<div class="mut prjira">Title from Jira <a href="${esc(d.issue.url)}" target="_blank">${esc(d.issue.key)}</a>, linked in the description</div>` : '');
   fillBases();
+  fillTemplates();
+  setPrBody(prBodyFor(prTemplate()));
   $('#prgo').disabled = false;
   const ti = $('#prtitle');
   ti.focus();
   ti.setSelectionRange(ti.value.length, ti.value.length);
+  prCompare();
 }
 const prTarget = () => PD.data.targets[$('#prrepo') ? +$('#prrepo').value : 0];
 function fillBases() {
@@ -1125,16 +1200,129 @@ function fillBases() {
   const pick = last && names.includes(last) && !(same && last === PD.data.head.branch) ? last : t.defaultBranch;
   $('#prbase').innerHTML = names.map(b => `<option${b === pick ? ' selected' : ''}>${esc(b)}</option>`).join('');
 }
+
+// ---- the description: Jira link + the repository's pull request template
+
+// the target repository's templates in the picker (hidden when it has none); the first is chosen
+function fillTemplates() {
+  const list = prTarget().templates || [], sel = $('#prtpl');
+  sel.innerHTML = list.map((t, i) => `<option value="${i}" title="${esc(t.path)}">Template: ${esc(t.name)}</option>`).join('')
+    + '<option value="">No template</option>';
+  sel.hidden = !list.length;
+  sel.value = list.length ? '0' : '';
+  PD.tplSel = sel.value;
+}
+const prTemplate = () => { const v = $('#prtpl').value; return v === '' ? null : (prTarget().templates || [])[+v] || null; };
+const prBodyFor = tpl => [PD.data.body, tpl && tpl.body.trim()].filter(Boolean).join('\n\n');
+function setPrBody(v) {
+  $('#prdesc').value = v;
+  PD.auto = v;
+  if (!$('#prprev').hidden) prPreview();
+}
+// another template: replaces the description, after asking when it was edited
+async function applyTemplate() {
+  const sel = $('#prtpl'), tpl = prTemplate(), next = prBodyFor(tpl), cur = $('#prdesc').value;
+  if (cur === next) { PD.tplSel = sel.value; return; }
+  if (cur !== PD.auto && cur.trim()) {
+    const ok = await confirmModal('Replace the description?', `The description was edited. Replace it with ${tpl ? `the "${tpl.name}" template` : 'the description without a template'}?`, 'Replace');
+    if (!prOpen()) return;
+    if (!ok) { sel.value = PD.tplSel; return; }
+  }
+  PD.tplSel = sel.value;
+  setPrBody(next);
+}
+// Write / Preview of the description (GitHub flavoured Markdown)
+function prPreview() {
+  const ta = $('#prdesc'), pv = $('#prprev');
+  pv.innerHTML = ta.value.trim() ? markdown(ta.value) : '<p class="mut">Nothing to preview.</p>';
+}
+function prTab(preview) {
+  const ta = $('#prdesc'), pv = $('#prprev');
+  if (!ta || !pv) return;
+  if (preview) {
+    prPreview();
+    pv.style.minHeight = ta.offsetHeight + 'px';
+  }
+  ta.hidden = preview;
+  pv.hidden = !preview;
+  document.querySelectorAll('#prbody [data-prtab]').forEach(b => b.classList.toggle('on', (b.dataset.prtab === 'preview') === preview));
+  (preview ? pv : ta).focus();
+}
+
+// ---- what goes in: commits and changed files (GitHub's compare of base...branch)
+
+async function prCompare(fresh) {
+  const box = $('#prcmp');
+  if (!box || !PD.data) return;
+  const tok = ++PD.ctok, t = prTarget(), base = $('#prbase').value;
+  PD.cmp = null;
+  closeDiff();
+  if (!window.pullRequests.compare) {
+    box.innerHTML = '<div class="dsec mut">Restart evolve-graph (View → Restart App) to see the commits and files here.</div>';
+    return;
+  }
+  box.innerHTML = `<div class="dsec mut">Comparing ${esc(base)} with ${esc(PD.data.head.branch)}…</div>`;
+  let r;
+  try { r = await window.pullRequests.compare({ ref: PD.ref, slug: t.slug, base, fresh: !!fresh }); } catch (e) { r = { ok: false, error: e.message }; }
+  if (tok !== PD.ctok || !prOpen()) return;
+  if (!r || !r.ok) {
+    box.innerHTML = `<div class="dsec prerr">Could not compare: ${esc((r && r.error) || 'GitHub did not answer.')}</div>`;
+    return;
+  }
+  PD.cmp = { ...r, base };
+  renderCompare();
+}
+function renderCompare() {
+  const box = $('#prcmp'), c = PD.cmp;
+  if (!box || !c) return;
+  const head = esc(PD.data.head.branch), base = esc(c.base), n = (k, w) => `${k} ${w}${k === 1 ? '' : 's'}`;
+  const warn = !c.total ? `<div class="prwarn">${base} already has every commit of ${head}: nothing to merge.</div>`
+    : c.behind ? `<div class="note">${head} is ${n(c.behind, 'commit')} behind ${base}.</div>` : '';
+  const commits = c.commits.map(k => `<li data-prc="${esc(k.h)}" title="${esc(k.body)}\n\n${esc(k.an)} · ${absd(k.t)}${S.idx.has(k.h) ? '\nClick to show it in the graph' : ''}">`
+    + `<code class="pch">${esc(k.h.slice(0, 7))}</code><span class="pcs">${esc(k.s)}</span>${avatar(k.an, k.ae)}<span class="mut pct">${rel(k.t)}</span></li>`).join('');
+  box.innerHTML = `<div class="prcsec"><div class="fhead"><span>${n(c.total, 'commit')}</span><span class="mut prcm">into ${base}</span></div>${warn}`
+    + (c.commits.length ? `<ul class="files prcommits">${commits}</ul>` : '')
+    + (c.total > c.commits.length ? `<div class="note">GitHub lists the first ${c.commits.length} only.</div>` : '') + '</div>'
+    + (c.files.length ? `<div class="prcsec">${filesBlock(c.files, c.moreFiles ? 'GitHub lists the first 300 files only.' : '')}</div>` : '');
+}
+// a changed file's diff in the diff view (from GitHub, as the pull request will show it)
+function prDiff(i) {
+  const f = PD.cmp && PD.cmp.files[i];
+  if (!f) return;
+  S.ftok++;
+  document.querySelectorAll('#prcmp .files li[data-f]').forEach(li => li.classList.toggle('on', +li.dataset.f === i));
+  $('#diff').hidden = false;
+  $('#dtitle').innerHTML = `<span class="st st-${f.st}">${f.st}</span> ${esc(f.old ? f.old + ' → ' + f.path : f.path)} <span class="mut mono" style="font-weight:400">${esc(PD.cmp.base)}…${esc(PD.data.head.branch)}</span>`;
+  const body = $('#dbody');
+  body.scrollTop = 0;
+  body.innerHTML = f.patch ? diffHtml(f.patch, f.path) + (f.cut ? '<div class="empty">Diff truncated (too large)</div>' : '')
+    : `<div class="empty">${f.bin ? 'Binary file' : f.nopatch ? 'GitHub sends no diff for this file (too large)' : f.old ? 'Renamed without changes' : 'No textual changes'}</div>`;
+}
+// a commit of the pull request: scroll the graph to it (the form stays)
+function prShowCommit(h) {
+  const i = S.idx.get(h);
+  if (i == null) return toast('That commit is not in the graph (Fetch to get it).');
+  center(i);
+  S.flash = h; // highlighted for a moment (not selected: the drawer keeps the form)
+  render();
+  clearTimeout(prShowCommit.t);
+  prShowCommit.t = setTimeout(() => { S.flash = null; schedule(); }, 1800);
+}
+
+// Leaving the form: an empty drawer stays when pinned, else the drawer closes.
 function closePrDrawer() {
-  PD.tok++;
-  document.body.classList.remove('prd-open');
-  $('#prd').hidden = true;
+  PD.tok++; PD.ctok++;
+  if (!prOpen()) return;
+  closeDiff();
+  setDetailEmpty('Select a commit');
+  if (!S.pinned) closeDrawer();
 }
 async function submitPr() {
-  if (!PD.data || PD.busy) return;
+  if (!PD.data || PD.busy || !prOpen()) return;
   const t = prTarget(), title = $('#prtitle').value.trim();
   if (!title) { $('#prerr').textContent = 'Enter a title.'; $('#prtitle').focus(); return; }
   PD.busy = true;
+  const tok = PD.tok;
   $('#prgo').disabled = true;
   $('#prgo').textContent = 'Creating…';
   $('#prerr').textContent = '';
@@ -1143,24 +1331,61 @@ async function submitPr() {
     r = await window.pullRequests.create({ ref: PD.ref, slug: t.slug, base: $('#prbase').value, title, body: $('#prdesc').value, draft: $('#prdraft').checked });
   } catch (e) { r = { ok: false, error: e.message }; }
   PD.busy = false;
-  $('#prgo').disabled = false;
-  $('#prgo').textContent = 'Create pull request';
-  if (!r || !r.ok) { $('#prerr').textContent = (r && r.error) || 'GitHub did not answer.'; return; }
+  const here = tok === PD.tok && prOpen(); // the form may have been closed meanwhile
+  if (here) {
+    $('#prgo').disabled = false;
+    $('#prgo').textContent = 'Create pull request';
+  }
+  if (!r || !r.ok) {
+    const msg = (r && r.error) || 'GitHub did not answer.';
+    if (here) $('#prerr').textContent = msg; else toast(`Pull request not created: ${msg}`);
+    return;
+  }
   try { localStorage.setItem('gg:prBase:' + t.slug.toLowerCase(), r.pr.base.ref); } catch { /* storage unavailable */ }
-  closePrDrawer();
+  if (here) closePrDrawer();
   toastAction(`Opened pull request #${r.pr.number}${r.pr.state === 'draft' ? ' (draft)' : ''}.`, 'Open on GitHub', () => window.open(r.pr.url), 12000);
   loadPrs(true);
 }
-function prKey(e, inp) {
-  if (e.key === 'Escape') { e.preventDefault(); if (inp && e.target.id === 'prdesc') e.target.blur(); else closePrDrawer(); }
-  else if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) { e.preventDefault(); submitPr(); }
-  else if (e.key === 'Enter' && e.target.id === 'prtitle') { e.preventDefault(); $('#prdesc').focus(); }
+// Keys inside the form; true when handled. Esc in the description only leaves it (never loses text).
+function prKey(e) {
+  if (!e.target.closest || !e.target.closest('#detail .prpanel')) return false;
+  const mod = e.ctrlKey || e.metaKey;
+  if (e.key === 'Escape') {
+    if (!$('#ctx').hidden) return false; // a menu closes first
+    e.preventDefault();
+    if (e.target.id === 'prdesc' || e.target.id === 'prprev') e.target.blur();
+    else if (!$('#diff').hidden) closeDiff();
+    else closePrDrawer();
+    return true;
+  }
+  if (e.key === 'Enter' && mod) { e.preventDefault(); submitPr(); return true; }
+  if (mod && e.shiftKey && e.key.toLowerCase() === 'p' && $('#prdesc')) { e.preventDefault(); prTab(!$('#prdesc').hidden); return true; }
+  if (e.key === 'Enter' && e.target.id === 'prtitle') { e.preventDefault(); $('#prdesc').hidden ? $('#prprev').focus() : $('#prdesc').focus(); return true; }
+  return false;
 }
-$('#prd').addEventListener('click', e => { if (e.target.id === 'prd') closePrDrawer(); });
-$('#prx').addEventListener('click', closePrDrawer);
-$('#prcancel').addEventListener('click', closePrDrawer);
-$('#prgo').addEventListener('click', submitPr);
-$('#prbody').addEventListener('change', e => { if (e.target.id === 'prrepo') fillBases(); });
+$('#detail').addEventListener('click', e => {
+  if (!e.target.closest('.prpanel')) return;
+  const tab = e.target.closest('[data-prtab]');
+  if (tab) { e.preventDefault(); return prTab(tab.dataset.prtab === 'preview'); }
+  if (e.target.closest('[data-prreload]')) return prCompare(true);
+  const f = e.target.closest('#prcmp li[data-f]');
+  if (f) return prDiff(+f.dataset.f);
+  const c = e.target.closest('[data-prc]');
+  if (c) return prShowCommit(c.dataset.prc);
+  if (e.target.closest('#prcancel')) return closePrDrawer();
+  if (e.target.closest('#prgo')) return submitPr();
+});
+$('#detail').addEventListener('change', e => {
+  if (!PD.data || !e.target.closest('.prpanel')) return;
+  if (e.target.id === 'prrepo') {
+    const kept = $('#prdesc').value !== PD.auto; // an edited description stays
+    fillBases();
+    fillTemplates();
+    if (!kept) setPrBody(prBodyFor(prTemplate()));
+    prCompare();
+  } else if (e.target.id === 'prbase') prCompare();
+  else if (e.target.id === 'prtpl') applyTemplate();
+});
 
 // ------------------------------------------------------------------ search
 
@@ -1379,7 +1604,13 @@ $('#side').addEventListener('click', e => {
   if (s) return showStash(s);
   if (e.target.closest('[data-pr]')) return; // the PR badge is a link: it opens on GitHub
   const it = e.target.closest('.sb-item');
-  if (it) jump(it.dataset.t);
+  if (!it) return;
+  jump(it.dataset.t);
+  if (it.dataset.kind === 'branch' || it.dataset.kind === 'remote') { // its panel; click again to close
+    const k = `${it.dataset.kind}:${it.dataset.name}`;
+    S.sbPanel = S.sbPanel === k ? null : k;
+    renderSidebar();
+  }
 });
 const sideRef = e => { const it = e.target.closest('.sb-item'); return it && findRef(it.dataset.kind, it.dataset.name); };
 $('#side').addEventListener('dblclick', e => {
@@ -1456,12 +1687,53 @@ $('#vp').addEventListener('scroll', hideMenu);
 $('#side').addEventListener('scroll', hideMenu);
 $('#side').addEventListener('toggle', e => {
   const k = e.target.dataset && e.target.dataset.k;
-  if (k) e.target.open ? S.closed.delete(k) : S.closed.add(k);
+  if (!k) return;
+  e.target.open ? S.closed.delete(k) : S.closed.add(k);
+  try { localStorage.setItem('gg:sbClosed', JSON.stringify([...S.closed])); } catch { /* storage unavailable */ }
 }, true);
 $('#side').addEventListener('input', e => { if (e.target.id === 'sbq') { S.sbq = e.target.value; renderSidebar(); } });
 let qt = 0;
 $('#q').addEventListener('input', () => { clearTimeout(qt); qt = setTimeout(() => doSearch(), 150); });
 $('#dclose').addEventListener('click', closeDiff);
+
+// Code size in the diff view: Ctrl + wheel (or a pinch) over the code, Ctrl+= / Ctrl+- / Ctrl+0
+// while a diff is open (the page takes the key first, so the View menu's whole-window zoom stays
+// for everything else), and the bar's − 100% + buttons. Remembered.
+const DZ = { def: 13, min: 9, max: 26, px: 13, acc: 0 };
+try { DZ.px = Math.min(DZ.max, Math.max(DZ.min, +localStorage.getItem('gg:codeSize') || DZ.def)); } catch { /* storage unavailable */ }
+function setCodeSize(px) {
+  px = Math.min(DZ.max, Math.max(DZ.min, Math.round(px)));
+  const body = $('#dbody'), at = body.scrollHeight ? body.scrollTop / body.scrollHeight : 0, left = body.scrollLeft / (body.scrollWidth || 1);
+  DZ.px = px;
+  document.body.style.setProperty('--dfs', px + 'px');
+  $('#dzval').textContent = Math.round(px / DZ.def * 100) + '%';
+  $('#dzout').disabled = px <= DZ.min;
+  $('#dzin').disabled = px >= DZ.max;
+  body.scrollTop = at * body.scrollHeight; // the same code stays in view
+  body.scrollLeft = left * body.scrollWidth;
+  try { px === DZ.def ? localStorage.removeItem('gg:codeSize') : localStorage.setItem('gg:codeSize', String(px)); } catch { /* storage unavailable */ }
+}
+const zoomCode = dir => setCodeSize(dir ? DZ.px + dir : DZ.def);
+function codeZoomKey(e) {
+  if ($('#diff').hidden || !(e.ctrlKey || e.metaKey) || e.altKey) return false;
+  const dir = e.key === '=' || e.key === '+' ? 1 : e.key === '-' || e.key === '_' ? -1 : e.key === '0' ? 0 : null;
+  if (dir === null) return false;
+  e.preventDefault();
+  zoomCode(dir);
+  return true;
+}
+$('#dbody').addEventListener('wheel', e => {
+  if (!(e.ctrlKey || e.metaKey)) return;
+  e.preventDefault(); // not the window's zoom
+  DZ.acc += e.deltaMode ? e.deltaY * 40 : e.deltaY;
+  if (Math.abs(DZ.acc) < 40) return; // a trackpad sends many small steps
+  zoomCode(DZ.acc < 0 ? 1 : -1);
+  DZ.acc = 0;
+}, { passive: false });
+$('#dzin').addEventListener('click', () => zoomCode(1));
+$('#dzout').addEventListener('click', () => zoomCode(-1));
+$('#dzval').addEventListener('click', () => zoomCode(0));
+setCodeSize(DZ.px);
 // drag an edge to resize: set(x) while dragging, done() once released
 function grip(el, cls, set, done) {
   el.addEventListener('pointerdown', e => {
@@ -1494,11 +1766,13 @@ document.addEventListener('keydown', e => {
     else if (e.key === 'Enter' && e.target.id === 'minput') { e.preventDefault(); closeModal(true); }
     return;
   }
-  if (!$('#prd').hidden) { prKey(e, inp); return; }
+  if (codeZoomKey(e)) return;
+  if (prKey(e)) return;
   if (msg && e.key === 'Enter' && (e.ctrlKey || e.metaKey)) { e.preventDefault(); doCommit(); return; }
   if (msg && e.key === 'Enter' && e.target.id === 'csum') { e.preventDefault(); $('#cdesc').focus(); return; }
   if (e.key === 'Escape') {
     if (!$('#ctx').hidden) { hideMenu(); return; }
+    if (S.sbPanel) { closeBranchPanel(); return; }
     if (isConflictOpen()) { if (inp) e.target.blur(); else closeConflict(); return; } // Esc in a text box only leaves it
     if (!$('#pullMenu').hidden) { $('#pullMenu').hidden = true; return; }
     if (!$('#diff').hidden) return closeDiff();
@@ -1577,7 +1851,7 @@ function showPanel(html) {
   openDrawer();
   render();
 }
-initJira({ S, $, esc, toast, showMenu, rel, avatar, showPanel, updateCommitBox });
+initJira({ S, $, esc, toast, showMenu, rel, avatar, showPanel, updateCommitBox, drawerBtns });
 
 if (S.dw) setDrawerWidth(S.dw);
 if (S.sw) setSideWidth(S.sw);

@@ -4,12 +4,6 @@
 .jdot.indeterminate { background: var(--acc) }
 .jdot.done { background: var(--add) }
 .jdot.sb { width: 7px; height: 7px; opacity: .9 }
-.ist { display: inline-block; vertical-align: middle; max-width: 100%; padding: 1px 8px; border: 0; border-radius: 4px; font: 700 10.5px/1.5 system-ui, -apple-system, "Segoe UI", sans-serif; text-transform: uppercase; letter-spacing: .03em; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; background: var(--btn); color: var(--mut) }
-.ist.indeterminate { background: color-mix(in srgb, var(--acc) 22%, transparent); color: var(--acc) }
-.ist.done { background: color-mix(in srgb, var(--add) 20%, transparent); color: var(--add) }
-button.ist { cursor: pointer }
-button.ist:hover { filter: brightness(1.2) }
-
 /* header: the checked-out branch's issue */
 .jpill { display: inline-flex; align-items: center; gap: 6px; min-width: 0; max-width: 260px; height: 26px; padding: 0 9px; background: none; border: 1px solid var(--line); border-radius: 13px; color: var(--fg); font: inherit; font-size: 12px; cursor: pointer; white-space: nowrap }
 .jpill[hidden] { display: none }
@@ -27,26 +21,6 @@ button.ist:hover { filter: brightness(1.2) }
 .jsum:hover, .jkey:hover { text-decoration: underline }
 .jgo { width: 22px; height: 22px }
 
-/* the full ticket in the drawer */
-.jpanel .dsec { display: flex; flex-direction: column; gap: 8px }
-.jpanel .dsubj { margin-top: 2px }
-.jmeta { display: grid; grid-template-columns: max-content minmax(0, 1fr); gap: 4px 14px; font-size: 12px }
-.jkv { display: contents }
-.jkv > span:last-child { display: inline-flex; align-items: center; gap: 6px; flex-wrap: wrap; min-width: 0 }
-.jkv a, .jlink a, .jpanel .rich a, .jpanel .dsec > div > a { color: var(--acc) }
-.jtag { font-size: 10px; font-weight: 600; padding: 0 5px; border-radius: 3px; border: 1px solid var(--line); color: var(--mut) }
-.jh { margin: 0; font-size: 11px; text-transform: uppercase; letter-spacing: .06em; color: var(--mut) }
-.jlink { display: flex; align-items: center; gap: 8px; min-width: 0 }
-.jlink a { font: 600 12px ui-monospace, Consolas, monospace; white-space: nowrap }
-.jls { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap }
-.jll { font-size: 11.5px }
-.jcom { padding: 9px 11px; border: 1px solid var(--line); border-radius: 6px; background: var(--bg); display: flex; flex-direction: column; gap: 6px }
-.rich { font-size: 13px; line-height: 1.55; overflow-wrap: anywhere }
-.rich p { margin: 0 0 8px } .rich p:last-child { margin-bottom: 0 }
-.rich ul, .rich ol { margin: 0 0 8px; padding-left: 20px }
-.rich pre, .rich code { font: 12px ui-monospace, Consolas, monospace; background: var(--bg); border-radius: 4px }
-.rich pre { padding: 8px 10px; overflow: auto; border: 1px solid var(--line) }
-.rich code { padding: 0 4px }
-.rich table { border-collapse: collapse; margin: 0 0 8px } .rich th, .rich td { border: 1px solid var(--line); padding: 4px 8px }
-.rich blockquote { margin: 0 0 8px; padding-left: 10px; border-left: 3px solid var(--line); color: var(--mut) }
-.rich h1, .rich h2, .rich h3, .rich h4 { font-size: 14px; margin: 10px 0 6px }
+/* the full ticket in the drawer: web/ticket.css; here only its frame */
+.jpanel .dhead { gap: 8px; border-bottom: 1px solid var(--line) }
+.jpanel .tbody { padding: 14px 16px; display: flex; flex-direction: column; gap: 14px }

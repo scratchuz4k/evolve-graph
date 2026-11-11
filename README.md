@@ -46,6 +46,15 @@ the branch that came in; click to jump), then the changed files.
 - **Pull mode** (▾ next to Pull): fast-forward only (default), merge, or rebase. Remembered.
 - **Push** on a branch without an upstream asks first, then pushes with `-u` to the branch's
   push remote, `remote.pushDefault`, or `origin`.
+- **Sidebar sections:** Local starts open; Remote, Tags and Stashes start folded. Which ones are
+  open is remembered.
+- **Branch panel:** click a branch in the sidebar (local or remote) to jump to it and open its
+  panel beside the sidebar, level with the branch; click it again, press Esc or click elsewhere
+  to close (desktop app, with the integrations connected): its
+  pull request (number and state in the pill, title, base, requested reviewers, labels;
+  **Create pull request…** when it has none open), its CI checks (summary and a bar of passed / running / failing, then every check,
+  failing first, with its time and a link to its run; **+N more** past five) and its Jira issue
+  (the key opens the ticket, where the status button is **Move to…**).
 - **Switch branch:** double-click a branch in the sidebar (or right-click → Check out). Double-clicking a **remote** branch (e.g.
   `origin/feature`) checks it out as a local branch that tracks it (`git switch -c feature
   --track origin/feature`), or switches to that local branch if it already exists. Uncommitted
@@ -86,6 +95,9 @@ the branch that came in; click to jump), then the changed files.
   - Or resolve in your own editor and press `+` to mark it resolved.
 - **Commit:** select the `// WIP` row. Files are split into Unstaged and Staged; hover a file for
   `+` / `−`, or use Stage all / Unstage all. Click a file for its diff (staged or working tree).
+- **Diff view:** syntax colours (brackets by depth), the changed words of an edited line marked.
+  Code size: Ctrl + mouse wheel over the code, Ctrl+= / Ctrl+− / Ctrl+0 while a diff is open, or
+  the − 100% + buttons in its bar (remembered).
   Write a summary (and optional description), tick **Amend** to rewrite the last commit, then
   **Commit** or Ctrl+Enter. The message survives refreshes.
 - git never prompts: `GIT_TERMINAL_PROMPT=0`, SSH in batch mode. Failures show git's own output.
@@ -99,10 +111,32 @@ the branch that came in; click to jump), then the changed files.
 
 ## Desktop app
 
-Needs Node.js on Windows, plus:
-- for repos in WSL: WSL with `python3` and `git` (the tab's server runs there);
-- for repos on a Windows drive: Python 3 for Windows and Git for Windows (the server runs on
-  Windows). Set `GG_PYTHON` to `python.exe`'s full path if `python` isn't on PATH.
+### Install (Windows)
+
+Run `evolve-graph-setup-<version>.exe`. It installs for your user only (no admin), in
+`%LOCALAPPDATA%\Programs\evolve-graph`, with Start menu and desktop shortcuts; uninstall from
+Settings → Apps. The installer isn't code-signed, so SmartScreen may say "Windows protected your
+PC": **More info → Run anyway**.
+
+The app doesn't bundle git or Python. It needs:
+- for repos on a Windows drive: [Git for Windows](https://git-scm.com/download/win) (includes Git
+  Credential Manager, used by "Use git's GitHub login") and [Python 3](https://www.python.org/downloads/)
+  (tick "Add python.exe to PATH"). Set `GG_PYTHON` to `python.exe`'s full path if `python`
+  isn't on PATH;
+- for repos in WSL: WSL with `python3` and `git` (the tab's server runs there).
+
+Settings, Home and integration logins live in `%APPDATA%\evolve-graph`, so they survive
+updates and are shared with a run from source. Logins are encrypted for the Windows user who
+saved them: copying `state.json` to another PC doesn't carry them over; connect there again.
+
+**Build the installer:** `cd desktop`, `npm install`, then `npm run dist`: writes
+`desktop\dist\evolve-graph-setup-<version>.exe` (`npm run dist:dir` builds just the unpacked app
+in `dist\win-unpacked`). `server.py` and `web/` are copied next to the app (in `resources\`).
+Bump `version` in `desktop/package.json` for a new release.
+
+### Run from source
+
+Needs Node.js on Windows, plus the same git / Python as above.
 
 ```powershell
 cd D:\projetos\evolve-graph\desktop
@@ -115,9 +149,9 @@ npm run shortcut     # adds "evolve-graph" to the Start menu (remove: scripts\in
 - Left: the views. **Home** (your repositories and, with Jira connected, My issues), then one per
   integration: **Jira** (a board's sprints and backlog) and **GitHub** (your GitHub repositories). The last one shown is remembered; **/** filters
   the view you're on.
-- The **Home** view: one card per repository with its branch, ↓ behind / ↑ ahead,
-  uncommitted changes, stashes, merge/rebase in progress and conflicts, the last commit and when
-  it was last fetched. Cards needing attention get a yellow (merge, conflicts) or red (can't
+- The **Home** view: a compact card per repository: its branch, ↓ behind / ↑ ahead, changed
+  files (or clean), stashes, merge/rebase in progress, conflicts, a failed fetch, and how long
+  ago the last commit was. Hover a card for its path, last commit and last fetch. Cards needing attention get a yellow (merge, conflicts) or red (can't
   read) border. `WSL` / `WIN` says where git runs for it.
 - Click a card to open the repository (middle-click: in a new window). The **⌂** button in the
   repository header or **Ctrl+H** goes back to Home.
@@ -129,8 +163,24 @@ npm run shortcut     # adds "evolve-graph" to the Start menu (remove: scripts\in
 - Card status comes from one-shot `server.py --status` runs (one process per WSL distro / one on
   Windows), so Home doesn't keep servers running.
 
+**Setup checks (bottom bar)**
+- A bar along the bottom of the window (Home and repositories) says **Setup OK** or how many
+  things evolve-graph needs are missing (**2 setup problems**). Click it to show or hide the
+  **Setup checks** panel: each tool, its version or what's wrong, and how to fix it (with a
+  download link). **↻ Re-check** after installing something; Esc or **×** closes it.
+- Checked: Git for Windows; Python 3.8+ on Windows (also catches the Microsoft Store `python`
+  shortcut that isn't a real Python; honours `GG_PYTHON`); for each WSL distro holding a repository
+  on Home, that the distro exists and has `git` and `python3` 3.8+. Shown but not counted
+  (optional): Git Credential Manager, and WSL when no repository is in WSL. Python on Windows
+  becomes optional once every repository on Home is in WSL.
+- The panel opens by itself when something needed is missing, once per set of problems: after
+  you close it, it stays closed until a different problem shows up. While it's open, repository
+  views shrink to stay above it.
+- Results are cached until the repositories on Home change side (Windows / which WSL distro), or
+  for 10 minutes.
+
 **Integrations and Clone**
-- **Integrations** (Home header): one tab per integration (green dot = connected).
+- **Integrations** (**+** next to "Integrations" in Home's left menu): one tab per integration (green dot = connected).
 - **GitHub** tab, three ways to connect:
   - **Sign in with GitHub** (device flow): evolve-graph shows a short code (and copies it), opens
     github.com/login/device, you enter it and authorize. Needs a one-time setup: create an
@@ -162,7 +212,7 @@ npm run shortcut     # adds "evolve-graph" to the Start menu (remove: scripts\in
     transition from its status, or Jira's error).
 - **My issues** (Home view, under the repositories): open issues assigned to you
   (`assignee = currentUser() AND statusCategory != Done`), grouped In progress / To do, newest
-  update first, with type, priority, status, parent. Filter box, ↻ reloads (otherwise cached a
+  update first, one line each: type, key, summary with its parent after it, status, priority. Filter box, ↻ reloads (otherwise cached a
   minute). "⑂ cpq2" shows where the issue's branch is checked out. The key opens it in Jira.
 - **Jira view**: a project's **Backlog** (picker by project name, shown when there's more than
   one; remembered; first time the project your issues are in). Under the hood a backlog belongs
@@ -172,7 +222,8 @@ npm run shortcut     # adds "evolve-graph" to the Start menu (remove: scripts\in
   **Only my issues** and a filter (key, summary, status, assignee). Kanban boards show just their
   backlog. Jira Software Agile API (`/rest/agile/1.0/board…`), same API token; cached a minute,
   ↻ reloads.
-- **Ticket drawer** (click a ticket, here or in My issues): status, priority, assignee,
+- **Ticket drawer** (click a ticket, here or in My issues): status (click it for **Move to…**,
+  the issue's transitions), priority, assignee,
   reporter, type, sprint, parent, labels, components, fix versions, created / updated; the
   description; sub-tasks and linked issues (click one to open it); the latest 10 comments.
   Description and comments are Jira's HTML cut down to plain formatting (no scripts, images,
@@ -197,15 +248,15 @@ npm run shortcut     # adds "evolve-graph" to the Start menu (remove: scripts\in
   (`feature/CPQ-571-fix-total`, `CPQ-571-Display-…`, `story/CPQ-571`; the first key wins):
   - The checked-out branch's issue: a pill next to the repository name (key + status) and a card
     at the top of the working tree panel (key, status, summary, assignee, type, ↗ opens it in
-    Jira). Click the key, the summary or the pill for the **full ticket** in the drawer (the same
-    details as the ticket drawer on Home; ↻ reloads; linked issues, sub-tasks and the parent
-    open there too).
+    Jira). Click the key, the summary or the pill for the **full ticket** in the drawer: the same
+    ticket as Home's ticket drawer, drawn by the same code (`web/ticket.js`), without Start work;
+    ↻ reloads; linked issues, sub-tasks and the parent open there too).
   - **Move to…**: click the status (card or ticket) for the issue's transitions now
-    (`Transition → Status`); picking one applies it and refreshes the dots, the card and Home.
-  - **Status dots** on local branches in the sidebar: grey to do, blue in progress, green done;
-    key, status and summary on hover. One JQL search (`key in (…)`) for all the branches, cached a
-    minute (re-asked when the branches change, and every 1½ minutes while the window is shown).
-    Keys Jira doesn't know or you can't see get no dot.
+    (`Transition → Status`); picking one applies it and refreshes the card, the branch panel and Home.
+  - **Branch panel** (click a local branch in the sidebar): its issue key (opens the ticket,
+    with **Move to…**), status and a link to Jira. One JQL search (`key in (…)`) for all the branches,
+    cached a minute (re-asked when the branches change, and every 1½ minutes while the window is
+    shown). Keys Jira doesn't know or you can't see show nothing.
   - **Commit summary**: on such a branch an empty summary starts as `CPQ-571: ` (cursor after
     it). Only once per branch: what you type, or deleting it, is kept. The prefix alone doesn't
     count as a message (Commit stays disabled; Amend still starts from the last message).
@@ -216,10 +267,10 @@ npm run shortcut     # adds "evolve-graph" to the Start menu (remove: scripts\in
   three, ↻ reloads.
 
 **Pull requests** (repository view, with GitHub connected)
-- Each sidebar branch on a GitHub remote shows its pull request: a pill with the number,
-  green = open, grey = draft, purple = merged, red = closed. Hover for the title and base;
-  click to open it in the default browser. A local branch shows its upstream's pull request;
-  remote branches (`origin/x`) their own. The open one wins over older merged/closed ones; a
+- Remote branches (`origin/x`) on GitHub show their pull request in the sidebar: a pill with the
+  number, green = open, grey = draft, purple = merged, red = closed. Hover for the title and base;
+  click to open it in the default browser. A local branch shows its upstream's pull request in
+  its panel (click the branch): the pill with number and state, and the title. The open one wins over older merged/closed ones; a
   merged or closed one shows only while the branch is still at that pull request's last commit
   (so a long-lived `dev` that moved on isn't marked merged).
 - Pull requests are listed once per GitHub remote (every open one plus the 100 most recently
@@ -227,12 +278,20 @@ npm run shortcut     # adds "evolve-graph" to the Start menu (remove: scripts\in
   a minute; asked again when the branches change, after Push and after Create.
 - **Create pull request…**: offered after a Push (for a branch with no open pull request; not
   for main/master/dev/develop/trunk), and from right-click on a branch that has an upstream (or
-  a remote branch) and no open pull request. A drawer with the base repository (a fork's
+  a remote branch) and no open pull request. Opens in the drawer (pin, resize, Esc like a
+  commit) with the base repository (a fork's
   parent first), base branch (the one used last time for that repository, else its default
-  branch), title, description and **Create as a draft**; Ctrl+Enter creates. When the branch
+  branch), title, description (Write / Preview of the Markdown, Ctrl+Shift+P switches) and
+  **Create as a draft**; Ctrl+Enter creates. When the branch
   name carries a Jira issue key (as Start work names branches) and Jira is connected, the title
   is `KEY: summary` and the description links the issue; without Jira the title is `KEY: words
-  of the branch name`. GitHub's own refusals ("A pull request
+  of the branch name`. The description then gets the repository's **pull request template**
+  (pull_request_template.md in .github/, the root or docs/, or a PULL_REQUEST_TEMPLATE/ folder;
+  from the base repository's default branch, as GitHub does); with several, a picker switches
+  them (asking first when the text was edited). Below the form: the **commits** and **changed
+  files** the pull request would hold (GitHub's compare of base...branch, again when the base
+  changes or with ↻), a warning when there is nothing to merge; click a file for its diff,
+  a commit to find it in the graph. GitHub's own refusals ("A pull request
   already exists…", "No commits between…") are shown as they are.
 - Right-click a branch with a pull request → **Open pull request #N**.
 - The main process makes the GitHub calls; repository pages only get the results. The
@@ -250,8 +309,10 @@ npm run shortcut     # adds "evolve-graph" to the Start menu (remove: scripts\in
 **GitHub checks**
 - In a repository whose remote (`origin`, else the first one) is on GitHub, with GitHub
   connected, a dot shows each commit's CI status: green passed, red failed, yellow running, grey
-  skipped / neutral. On the newest 50 commits, on every branch in the sidebar (its tip) and on any
-  commit you open in the drawer; not on the rest of the history.
+  skipped / neutral. Asked for the newest 50 commits, the local branches' tips and any commit you
+  open in the drawer; a remote branch's tip only when you click it (its panel shows "Loading
+  checks…" meanwhile, and the pull request line "Loading…" until the first answer). Not for the
+  rest of the history.
 - It merges GitHub Actions and other check runs with the older commit statuses (CircleCI,
   Jenkins, Vercel…): one failing check makes the commit red.
 - Hover a dot (click to keep it open) for its checks, failing ones first, with their state, how
@@ -298,7 +359,10 @@ npm run shortcut     # adds "evolve-graph" to the Start menu (remove: scripts\in
   `web/` changes. Changes to `desktop/*` need **View → Restart App** (Ctrl+Alt+R).
 - State (Home list, recent repos, window size) is in `%APPDATA%\evolve-graph\state.json`. The
   app used to be called git-graph: on first run its `%APPDATA%\git-graph\state.json` (Home list,
-  integrations) is copied over.
+  integrations) is copied over. Its saved tokens were encrypted with git-graph's key (in that
+  folder's `Local State`), so they're read with it once and saved again with evolve-graph's
+  (`desktop/legacy-token.js`); one that still can't be read shows as not connected, with the
+  site and email filled in for signing in again.
 - Smoke test, on throwaway repositories (not your real ones):
   `wsl python3 tests/smoke_fixture.py /tmp/gg-smoke`, `python tests/smoke_fixture.py $env:TEMP\gg-smoke`, then
   `$env:GG_SMOKE="\\wsl.localhost\Ubuntu\tmp\gg-smoke\work;$env:TEMP\gg-smoke\work"; npx electron .`
@@ -312,7 +376,7 @@ npm run shortcut     # adds "evolve-graph" to the Start menu (remove: scripts\in
   made-up issues (nothing is sent to Jira and no branch is created); with the fixture it finds
   the CPQ-571 branch that's only on origin and suggests `…-2` for a new one.
   With Jira connected and a checked-out branch naming a real issue, `SMOKE JIRA REPO` reports
-  the pill, the sidebar dots, the card and the summary prefill (and `GG_SMOKE_SHOT` saves the
+  the pill, the card and the summary prefill (and `GG_SMOKE_SHOT` saves the
   card, the Move to… menu and the ticket), and `SMOKE JIRA AFTER PUSH` runs the After Push move
   against Jira with the issue's own status as target, so nothing moves.
 
@@ -359,7 +423,10 @@ web/app.js         UI: virtualized commit list, sidebar, commit drawer, diff vie
 web/layout.js      lane algorithm (pure function, unit tested)
 web/conflict.js    conflict-marker parser for the conflict editor (unit tested)
 web/ci.js          GitHub CI status dots, check list popover and drawer section (desktop app only)
-web/jira.*         Jira in the repository view: issue pill + card + ticket, sidebar dots, summary prefill, Move to…, After Push (desktop only)
+web/jira.*         Jira in the repository view: issue pill + card + ticket, branch panel, summary prefill, After Push (desktop only)
+web/ticket.*       a Jira ticket (header, details, description, sub-tasks, links, comments, Move to…, HTML sanitizer): Home's ticket drawer and the repository view's (Home loads it as ../web/ticket.*)
+web/diffview.js    diff view table: syntax colours (brackets by depth) and changed words on edited lines (unit tested)
+web/markdown.js    small safe GitHub-flavoured Markdown renderer (pull request description preview; unit tested)
 web/openin.js      desktop only: Open in VS Code / terminal / Explorer buttons and file menus
 web/sw.js          service worker for the browser install (not used in Electron)
 web/manifest.webmanifest, web/icon*.{svg,png}   icon: a seedling growing out of two commits
@@ -374,7 +441,7 @@ desktop/start.*    welcome / loading / error screen
 desktop/build/icon.ico
 desktop/scripts/install-shortcut.ps1
 scripts/make_icons.py   renders PNG + ICO icons (npm run icons)
-tests/             test_server.py (unittest); layout, conflict, github, github-pulls, github-ci, jira, open .test.js (node:test)
+tests/             test_server.py (unittest); layout, conflict, github, github-pulls, github-ci, ci-watch, legacy-token, envcheck, jira, open, markdown, diffview .test.js (node:test)
 ```
 
 ## API

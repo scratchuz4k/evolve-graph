@@ -47,6 +47,15 @@ test('repoPulls merges open and recent pull requests and maps their state', asyn
   await assert.rejects(gh.repoPulls('tok', '../evil', f), /not a GitHub repository/);
 });
 
+test('mapPull keeps labels (safe colours only) and requested reviewers and teams', () => {
+  const p = gh.mapPull({ number: 7, state: 'open', html_url: 'u', title: 't',
+    labels: [{ name: 'bug', color: 'd73a4a' }, { name: 'x', color: 'red;background:url(x)' }, { name: '' }],
+    requested_reviewers: [{ login: 'ana' }, null], requested_teams: [{ slug: 'core' }] });
+  assert.deepEqual(p.labels, [{ name: 'bug', color: 'd73a4a' }, { name: 'x', color: '' }]);
+  assert.deepEqual(p.reviewers, ['ana', '@core']);
+  assert.deepEqual(gh.mapPull({ number: 1, state: 'open' }).labels, []);
+});
+
 test('branchPulls matches local branches by upstream and remote branches by remote', () => {
   const remotes = { origin: 'me/app', upstream: 'acme/app' };
   const pulls = [
@@ -150,4 +159,43 @@ test('pullText: from the Jira issue, else from the branch name', () => {
   assert.deepEqual(gh.pullText('feature/add-dark_mode', null), { title: 'Add dark mode', body: '' });
   assert.deepEqual(gh.pullText('CPQ-288-quote-approvals', null), { title: 'CPQ-288: Quote approvals', body: '' }); // Jira not connected
   assert.deepEqual(gh.pullText('feature/cpq-9', null), { title: 'CPQ-9', body: '' });
+});
+
+test('compare: commits and files of base...branch, from a fork too', async () => {
+  const commit = (sha, msg) => ({ sha, commit: { message: msg, author: { name: 'Marcos', email: 'm@x', date: '2026-11-01T10:00:00Z' } } });
+  const body = {
+    status: 'diverged', ahead_by: 2, behind_by: 1, total_commits: 2,
+    commits: [commit('a1', 'First\n\nmore'), commit('b2', 'Second')],
+    files: [
+      { filename: 'src/a.js', status: 'modified', additions: 3, deletions: 1, patch: '@@ -1 +1 @@\n-a\n+b' },
+      { filename: 'new.png', status: 'added', additions: 0, deletions: 0 },
+      { filename: 'b.js', previous_filename: 'old.js', status: 'renamed', additions: 0, deletions: 0 },
+    ],
+  };
+  const f = fakeGithub({ 'GET /repos/acme/app/compare/dev...feature/CPQ-1': body, 'GET /repos/acme/app/compare/main...me:feat': body });
+  const r = await gh.compare('t', { slug: 'acme/app', base: 'dev', head: { slug: 'acme/app', branch: 'feature/CPQ-1' } }, f);
+  assert.deepEqual([r.status, r.ahead, r.behind, r.total], ['diverged', 2, 1, 2]);
+  assert.deepEqual(r.commits.map(c => [c.h, c.s, c.an, c.t]), [['a1', 'First', 'Marcos', Date.parse('2026-11-01T10:00:00Z') / 1000], ['b2', 'Second', 'Marcos', Date.parse('2026-11-01T10:00:00Z') / 1000]]);
+  assert.deepEqual(r.files.map(x => [x.path, x.old, x.st, x.add, x.del, x.bin]), [['src/a.js', null, 'M', 3, 1, false], ['new.png', null, 'A', 0, 0, true], ['b.js', 'old.js', 'R', 0, 0, false]]);
+  assert.equal(r.files[0].patch, '@@ -1 +1 @@\n-a\n+b');
+  await gh.compare('t', { slug: 'acme/app', base: 'main', head: { slug: 'me/app', branch: 'feat' } }, f);
+  assert.equal(f.calls[1].key, 'GET /repos/acme/app/compare/main...me:feat');
+  await assert.rejects(gh.compare('t', { slug: 'acme/app', base: '../../user', head: { slug: 'acme/app', branch: 'x' } }, f), /not a branch name/);
+});
+
+test('prTemplates: the single template first, then a folder of templates; none is fine', async () => {
+  const b64 = s => Buffer.from(s).toString('base64');
+  const f = fakeGithub({
+    'GET /repos/acme/app/contents/.github?ref=main': [{ type: 'file', name: 'PULL_REQUEST_TEMPLATE.md', path: '.github/PULL_REQUEST_TEMPLATE.md' }, { type: 'dir', name: 'workflows', path: '.github/workflows' }],
+    'GET /repos/acme/app/contents/?ref=main': [{ type: 'file', name: 'README.md', path: 'README.md' }],
+    'GET /repos/acme/app/contents/docs?ref=main': [{ type: 'dir', name: 'pull_request_template', path: 'docs/pull_request_template' }],
+    'GET /repos/acme/app/contents/docs/pull_request_template?ref=main': [{ type: 'file', name: 'hot_fix.md', path: 'docs/pull_request_template/hot_fix.md' }, { type: 'file', name: 'notes.png', path: 'docs/pull_request_template/notes.png' }],
+    'GET /repos/acme/app/contents/.github/PULL_REQUEST_TEMPLATE.md?ref=main': { content: b64('## Summary\r\n\r\n- [ ] Tested'), encoding: 'base64' },
+    'GET /repos/acme/app/contents/docs/pull_request_template/hot_fix.md?ref=main': { content: b64('Hotfix for:'), encoding: 'base64' },
+  });
+  assert.deepEqual(await gh.prTemplates('t', 'acme/app', 'main', f), [
+    { name: 'Default', path: '.github/PULL_REQUEST_TEMPLATE.md', body: '## Summary\n\n- [ ] Tested' },
+    { name: 'hot fix', path: 'docs/pull_request_template/hot_fix.md', body: 'Hotfix for:' },
+  ]);
+  assert.deepEqual(await gh.prTemplates('t', 'acme/other', 'main', fakeGithub({})), []);
 });

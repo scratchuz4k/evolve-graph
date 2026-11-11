@@ -1,0 +1,40 @@
+/* A Jira ticket (web/ticket.js): Home's ticket drawer and the repository view's drawer */
+.ist { display: inline-block; vertical-align: middle; max-width: 100%; padding: 1px 8px; border: 0; border-radius: 4px; font: 700 10.5px/1.5 system-ui, -apple-system, "Segoe UI", sans-serif; text-transform: uppercase; letter-spacing: .03em; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; background: var(--btn); color: var(--mut) }
+.ist.indeterminate { background: color-mix(in srgb, var(--acc) 22%, transparent); color: var(--acc) }
+.ist.done { background: color-mix(in srgb, var(--add) 20%, transparent); color: var(--add) }
+button.ist { cursor: pointer }
+button.ist:hover { filter: brightness(1.2) }
+.ticon { display: inline-flex; width: 16px; height: 16px; flex: none; vertical-align: middle }
+.ticon svg { width: 16px; height: 16px }
+.tkey { font: 600 13px ui-monospace, "Cascadia Code", Consolas, monospace; color: var(--acc); text-decoration: none; white-space: nowrap }
+a.tkey:hover { text-decoration: underline }
+.thead { display: flex; align-items: center; gap: 10px; min-width: 0; margin-left: 4px; font-size: 12.5px; white-space: nowrap; overflow: hidden }
+.thp b { font-weight: 700 }
+.tsum { margin: 0; font-size: 18px; line-height: 1.35; font-weight: 600; word-break: break-word }
+.tline { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 16px; font-size: 12.5px; margin-top: -6px }
+.tmi { display: inline-flex; align-items: center; gap: 6px; white-space: nowrap }
+.tmi .iav, .tmi .av { width: 18px; height: 18px; font-size: 8.5px }
+.tline .tag { font-size: 10px; font-weight: 600; padding: 0 5px; border-radius: 3px; border: 1px solid var(--line); color: var(--mut) }
+.tline .tag + .tag { margin-left: -2px }
+.tsec { display: flex; flex-direction: column; gap: 10px; padding-top: 14px; border-top: 1px solid var(--line) }
+.tsec h4 { margin: 0; font-size: 11px; text-transform: uppercase; letter-spacing: .06em; color: var(--mut) }
+.tref { color: var(--acc) }
+.tlink { display: flex; align-items: center; gap: 8px; min-width: 0; font-size: 13px }
+.tlink .tref { font: 600 12px ui-monospace, Consolas, monospace; white-space: nowrap }
+.tls { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0 }
+.tll { font-size: 12px; color: var(--mut); margin-top: 2px }
+.tcom { padding: 10px 12px; border: 1px solid var(--line); border-radius: 8px; background: var(--bg) }
+.tch { display: flex; align-items: center; gap: 8px; margin-bottom: 6px; font-size: 12.5px }
+.tsec .skel { height: 12px; border-radius: 4px; background: var(--hov); animation: tpulse 1.2s ease-in-out infinite }
+@keyframes tpulse { 50% { opacity: .45 } }
+/* Jira's description and comments (safeHtml) */
+.rich { font-size: 13px; line-height: 1.55; overflow-wrap: anywhere }
+.rich p { margin: 0 0 8px } .rich p:last-child { margin-bottom: 0 }
+.rich ul, .rich ol { margin: 0 0 8px; padding-left: 20px }
+.rich a { color: var(--acc) }
+.rich pre, .rich code { font: 12px ui-monospace, Consolas, monospace; background: var(--bg); border-radius: 4px }
+.rich pre { padding: 8px 10px; overflow: auto; border: 1px solid var(--line) }
+.rich code { padding: 0 4px }
+.rich table { border-collapse: collapse; margin: 0 0 8px } .rich th, .rich td { border: 1px solid var(--line); padding: 4px 8px }
+.rich blockquote { margin: 0 0 8px; padding-left: 10px; border-left: 3px solid var(--line); color: var(--mut) }
+.rich h1, .rich h2, .rich h3, .rich h4 { font-size: 14px; margin: 10px 0 6px }

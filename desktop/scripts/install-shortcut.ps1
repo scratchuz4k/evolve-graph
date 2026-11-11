@@ -6,8 +6,11 @@ $ErrorActionPreference = 'Stop'
 
 $desktop = Split-Path -Parent $PSScriptRoot
 $exe = Join-Path $desktop 'node_modules\electron\dist\electron.exe'
-$lnk = Join-Path ([Environment]::GetFolderPath('Programs')) 'evolve-graph.lnk'
+$programs = [Environment]::GetFolderPath('Programs')
+$lnk = Join-Path $programs 'evolve-graph.lnk'
+$old = Join-Path $programs 'git-graph.lnk' # the app's name before the rename
 
+if (Test-Path $old) { Remove-Item $old; "Removed old $old" }
 if ($Uninstall) {
     Remove-Item $lnk -ErrorAction SilentlyContinue
     "Removed $lnk"

@@ -281,6 +281,8 @@ function mapPull(p) {
     head: { slug: p.head && p.head.repo ? p.head.repo.full_name : null, ref: p.head ? p.head.ref : '', sha: p.head ? p.head.sha : '' },
     base: { slug: p.base && p.base.repo ? p.base.repo.full_name : null, ref: p.base ? p.base.ref : '' },
     updated: p.updated_at ? Date.parse(p.updated_at) : 0,
+    labels: (p.labels || []).map(l => ({ name: l.name || '', color: /^[0-9a-f]{6}$/i.test(l.color || '') ? l.color : '' })).filter(l => l.name),
+    reviewers: [...(p.requested_reviewers || []).map(u => u && u.login), ...(p.requested_teams || []).map(t => t && t.slug && '@' + t.slug)].filter(Boolean),
   };
 }
 
@@ -378,6 +380,87 @@ async function createPull(token, { slug, head, base, title, body = '', draft = f
   return mapPull(p);
 }
 
+// a branch name in a URL path: slashes stay (GitHub reads feature/x as one name); never "..", which
+// would walk to another endpoint (git refuses it in branch names anyway)
+function refPath(name) {
+  const s = String(name || '');
+  if (!s || s.includes('..') || s.startsWith('-') || /[\s~^:?*[\\]/.test(s)) throw new Error(`"${s}" is not a branch name.`);
+  return encodeURIComponent(s).replace(/%2F/g, '/');
+}
+const ST = { added: 'A', removed: 'D', modified: 'M', renamed: 'R', copied: 'C', changed: 'T', unchanged: 'M' };
+const PATCH_MAX = 400000; // characters of one file's diff sent to the page
+
+/**
+ * What a pull request from `head` = {slug, branch} into `base` of `slug` would hold: its commits
+ * (oldest first, as GitHub lists them; up to 250) and changed files with their diffs (up to 300).
+ */
+async function compare(token, { slug, base, head }, fetchImpl) {
+  checkSlug(slug);
+  if (!head || !head.branch) throw new Error('Push the branch first.');
+  const same = !head.slug || head.slug.toLowerCase() === slug.toLowerCase();
+  const spec = same ? refPath(head.branch) : `${checkSlug(head.slug).split('/')[0]}:${refPath(head.branch)}`;
+  const r = await call(token, `/repos/${slug}/compare/${refPath(base)}...${spec}`, fetchImpl);
+  const commits = (r.commits || []).map(c => {
+    const a = (c.commit && c.commit.author) || {}, msg = (c.commit && c.commit.message) || '';
+    return { h: c.sha, s: msg.split('\n')[0], body: msg, an: a.name || (c.author && c.author.login) || '', ae: a.email || '', t: a.date ? Date.parse(a.date) / 1000 : 0 };
+  });
+  const files = (r.files || []).map(f => {
+    const patch = typeof f.patch === 'string' ? f.patch : '';
+    return {
+      path: f.filename, old: f.previous_filename || null, st: ST[f.status] || 'M',
+      add: f.additions || 0, del: f.deletions || 0, bin: !patch && !(f.additions || f.deletions) && f.status !== 'renamed',
+      patch: patch.length > PATCH_MAX ? patch.slice(0, patch.lastIndexOf('\n', PATCH_MAX)) : patch,
+      cut: patch.length > PATCH_MAX, nopatch: !patch && !!(f.additions || f.deletions),
+    };
+  });
+  return {
+    status: r.status || '', ahead: r.ahead_by || 0, behind: r.behind_by || 0, total: r.total_commits ?? commits.length,
+    commits, files, moreFiles: files.length >= 300,
+  };
+}
+
+/**
+ * The repository's pull request templates on `ref` (GitHub uses the base repository's default
+ * branch): pull_request_template.md in .github/, the root or docs/, then the files of a
+ * PULL_REQUEST_TEMPLATE/ folder there. [{name, path, body}], at most 10.
+ */
+const TPL_FILE = /^pull_request_template(\.(md|markdown|txt))?$/i;
+const TPL_DIR = /^pull_request_template$/i;
+const TPL_IN_DIR = /\.(md|markdown|txt)$/i;
+async function prTemplates(token, slug, ref, fetchImpl) {
+  checkSlug(slug);
+  const q = ref ? `?ref=${encodeURIComponent(ref)}` : '';
+  const enc = p => p.split('/').map(encodeURIComponent).join('/');
+  const list = async dir => {
+    try {
+      const r = await call(token, `/repos/${slug}/contents/${enc(dir)}${q}`, fetchImpl);
+      return Array.isArray(r) ? r : [];
+    } catch (e) { if (e.status === 404) return []; throw e; }
+  };
+  const dirs = await Promise.all(['.github', '', 'docs'].map(list));
+  const single = [], folders = [];
+  for (const entries of dirs) {
+    for (const x of entries) {
+      if (x.type === 'file' && TPL_FILE.test(x.name)) single.push(x.path);
+      else if (x.type === 'dir' && TPL_DIR.test(x.name)) folders.push(x.path);
+    }
+  }
+  const many = (await Promise.all(folders.map(list))).flatMap(entries => entries
+    .filter(x => x.type === 'file' && TPL_IN_DIR.test(x.name)).map(x => x.path)
+    .sort((a, b) => a.localeCompare(b)));
+  const paths = [...single, ...many].slice(0, 10);
+  const read = async path => {
+    try {
+      const f = await call(token, `/repos/${slug}/contents/${enc(path)}${q}`, fetchImpl);
+      if (!f || typeof f.content !== 'string') return null;
+      const body = Buffer.from(f.content, f.encoding === 'base64' ? 'base64' : 'utf8').toString('utf8').replace(/\r\n?/g, '\n');
+      const base = path.slice(path.lastIndexOf('/') + 1).replace(TPL_IN_DIR, '');
+      return { name: single.includes(path) ? 'Default' : base.replace(/[-_]+/g, ' '), path, body };
+    } catch (e) { if (e.status === 404) return null; throw e; }
+  };
+  return (await Promise.all(paths.map(read))).filter(Boolean);
+}
+
 /** Pull requests from a search (`is:pr is:open author:@me`), most recently updated first. */
 async function searchPulls(token, query, fetchImpl) {
   const r = await call(token, `/search/issues?q=${encodeURIComponent(query)}&sort=updated&order=desc&per_page=50`, fetchImpl);
@@ -426,6 +509,7 @@ module.exports = {
   whoami, listRepos, deviceStart, devicePoll, gitCredentialToken, DEVICE_ERRORS,
   parseRemote, githubRemotes, mapPull, repoPulls, pullIndex, refHead, branchPulls,
   repoInfo, repoBranches, createPull, searchPulls, myPulls, issueKeysIn, pullText,
+  compare, prTemplates,
 };
 
 // CI status

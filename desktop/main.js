@@ -18,6 +18,8 @@ const path = require('node:path');
 const github = require('./github');
 const jira = require('./jira');
 const setupOpen = require('./launch');
+const { legacyDecryptor } = require('./legacy-token');
+const envcheck = require('./envcheck');
 
 const IS_WIN = process.platform === 'win32';
 const IS_MAC = process.platform === 'darwin';
@@ -55,6 +57,29 @@ function loadState() {
   delete state.session;
   if (!state.integrations || typeof state.integrations !== 'object') state.integrations = {};
   if (SMOKE) state.workspace = SMOKE.slice();
+  recoverTokens();
+}
+/** Whether safeStorage can read a saved token (it can't when it was saved with another key). */
+function readable(tokenB64) {
+  if (!tokenB64 || !safeStorage.isEncryptionAvailable()) return false;
+  try { safeStorage.decryptString(Buffer.from(tokenB64, 'base64')); return true; } catch { return false; }
+}
+/**
+ * Tokens copied from git-graph's app data were encrypted with that folder's key: read them with
+ * it once and save them encrypted with ours. Ones that still can't be read show as not connected.
+ */
+function recoverTokens() {
+  if (!IS_WIN || !safeStorage.isEncryptionAvailable()) return;
+  const saved = ['github', 'jira'].map(k => state.integrations[k]).filter(x => x && x.token && !readable(x.token));
+  if (!saved.length) return;
+  const decrypt = legacyDecryptor(path.join(app.getPath('appData'), 'git-graph', 'Local State'));
+  if (!decrypt) return;
+  let fixed = false;
+  for (const x of saved) {
+    const plain = decrypt(x.token);
+    if (plain) { x.token = safeStorage.encryptString(plain).toString('base64'); fixed = true; }
+  }
+  if (fixed) saveState();
 }
 function saveState() {
   if (SMOKE) return; // a smoke run must not change the user's lists
@@ -286,7 +311,9 @@ function closeRepoView(W, R) {
 function layout(W) {
   if (W.win.isDestroyed()) return;
   const { width, height } = W.win.getContentBounds();
-  for (const r of W.repos) r.view.setBounds({ x: 0, y: 0, width, height });
+  // Home's bottom bar (and its setup panel when open) stays visible under the repository views
+  const h = Math.max(0, height - (W.inset || 0));
+  for (const r of W.repos) r.view.setBounds({ x: 0, y: 0, width, height: h });
 }
 
 function showStart(R, query = {}) {
@@ -432,6 +459,29 @@ ipcMain.handle('gg:restartServer', e => {
 });
 ipcMain.on('gg:report', () => { /* branch/merge state: Home reads status itself */ });
 
+// ------------------------------------------------------------------ setup checks (Home's bottom bar)
+
+let envCache = null; // {needKey, at, promise}: re-probed when Home's sides change, on Re-check, or after 10 minutes
+function envChecks(fresh) {
+  const need = envcheck.needs(state.workspace.map(locate));
+  const needKey = JSON.stringify(need);
+  if (!fresh && envCache && envCache.needKey === needKey && Date.now() - envCache.at < 600000) return envCache.promise;
+  const promise = envcheck.probe({ python: IS_WIN ? WIN_PYTHON : 'python3', distros: need.distros }).then(p => {
+    const checks = envcheck.buildChecks(p, need);
+    return { checks, ...envcheck.summarize(checks), version: app.getVersion() };
+  });
+  envCache = { needKey, at: Date.now(), promise };
+  promise.catch(() => { if (envCache && envCache.promise === promise) envCache = null; });
+  return promise;
+}
+ipcMain.handle('env:check', async (e, fresh) => (homeOf(e) ? { ...(await envChecks(!!fresh)), seen: state.envSeen || '' } : null));
+// the problems the user has already seen: the panel opens by itself only when they change
+ipcMain.handle('env:seen', (e, key) => { if (homeOf(e) && typeof key === 'string') { state.envSeen = key.slice(0, 2000); saveState(); } });
+ipcMain.handle('env:inset', (e, px) => {
+  const W = homeOf(e);
+  if (W) { W.inset = Math.max(0, Math.min(4000, Math.round(+px || 0))); layout(W); }
+});
+
 // from Home
 const entry = p => ({ path: p, title: path.basename(p) || p, side: locate(p).side });
 ipcMain.handle('home:list', e => (homeOf(e) ? state.workspace.map(entry) : []));
@@ -490,14 +540,17 @@ function integrationsStatus() {
   const g = state.integrations.github;
   return {
     encryption: safeStorage.isEncryptionAvailable(),
-    github: g && (g.token || g.method === 'git')
+    // a saved token that can't be decrypted any more counts as not connected (lost: sign in again)
+    github: g && (g.method === 'git' || readable(g.token))
       ? { connected: true, login: g.login, name: g.name, method: g.method || 'token' }
-      : { connected: false },
+      : { connected: false, lost: !!(g && g.token) },
     clientId: clientId(),
     deviceRunning: !!device,
-    jira: state.integrations.jira && state.integrations.jira.token
+    jira: state.integrations.jira && readable(state.integrations.jira.token)
       ? { connected: true, site: state.integrations.jira.site, email: state.integrations.jira.email, name: state.integrations.jira.name }
-      : { connected: false },
+      : state.integrations.jira && state.integrations.jira.token
+        ? { connected: false, lost: true, site: state.integrations.jira.site, email: state.integrations.jira.email }
+        : { connected: false },
     jiraPrefs: jiraPrefs(),
   };
 }
@@ -884,7 +937,10 @@ ipcMain.handle('pr:defaults', async (e, ref) => {
     if (!head) return { ok: false, error: 'This branch is not on GitHub. Push it first.' };
     const info = await repoInfoCached(token, head.slug);
     const targets = await Promise.all([info.parent, { slug: info.slug, defaultBranch: info.defaultBranch }].filter(Boolean)
-      .map(async t => ({ ...t, branches: await github.repoBranches(token, t.slug) })));
+      .map(async t => {
+        const [branches, templates] = await Promise.all([github.repoBranches(token, t.slug), templatesCached(token, t.slug, t.defaultBranch)]);
+        return { ...t, branches, templates };
+      }));
     let issue = null;
     const creds = jiraCreds();
     if (creds) {
@@ -893,6 +949,36 @@ ipcMain.handle('pr:defaults', async (e, ref) => {
       }
     }
     return { ok: true, head, targets, ...github.pullText(head.branch, issue), issue: issue && { key: issue.key, url: issue.url } };
+  } catch (err) { return { ok: false, error: err.message }; }
+});
+/** The base repository's pull request templates (cached 10 minutes; none when GitHub can't say). */
+const templateCache = new Map(); // "owner/name@branch" (lowercase) -> {at, list}
+async function templatesCached(token, slug, ref) {
+  const k = `${slug}@${ref}`.toLowerCase(), c = templateCache.get(k);
+  if (c && Date.now() - c.at < 600000) return c.list;
+  let list = [];
+  try { list = await github.prTemplates(token, slug, ref); } catch { return []; } // not cached: try again next time
+  templateCache.set(k, { at: Date.now(), list });
+  return list;
+}
+/** The commits and changed files (with diffs) a pull request from `ref` into `slug`:`base` would hold. */
+const compareCache = new Map(); // "slug|base|head slug:branch" -> {at, data}
+ipcMain.handle('pr:compare', async (e, opts = {}) => {
+  const R = senderRepo(e);
+  if (!R || !opts || typeof opts !== 'object') return null;
+  const token = await prToken();
+  if (!token) return { ok: false, notConnected: true };
+  try {
+    const { remotes, fallback } = await repoGithubRemotes(R.repo);
+    const head = github.refHead(cleanRef(opts.ref), remotes, fallback);
+    if (!head) return { ok: false, error: 'This branch is not on GitHub. Push it first.' };
+    const slug = str(opts.slug), base = str(opts.base);
+    const k = `${slug}|${base}|${head.slug}:${head.branch}`.toLowerCase(), c = compareCache.get(k);
+    if (!opts.fresh && c && Date.now() - c.at < 30000) return { ok: true, ...c.data };
+    const data = await github.compare(token, { slug, base, head });
+    compareCache.set(k, { at: Date.now(), data });
+    if (compareCache.size > 20) compareCache.delete(compareCache.keys().next().value);
+    return { ok: true, ...data };
   } catch (err) { return { ok: false, error: err.message }; }
 });
 ipcMain.handle('pr:create', async (e, opts = {}) => {
@@ -946,6 +1032,13 @@ const repoJira = (e, fn) => {
   if (!creds) return { ok: false, notConnected: true };
   return fn(creds).catch(err => ({ ok: false, error: err.message }));
 };
+/** Move to… is in both ticket drawers: Home's and a repository view's. */
+const anyJira = (e, fn) => {
+  if (!senderRepo(e) && !homeOf(e)) return null;
+  const creds = jiraCreds();
+  if (!creds) return { ok: false, notConnected: true };
+  return fn(creds).catch(err => ({ ok: false, error: err.message }));
+};
 const validKey = k => typeof k === 'string' && /^[A-Z][A-Z0-9_]*-\d+$/.test(k);
 
 ipcMain.handle('jira:repo:info', e => {
@@ -980,11 +1073,11 @@ ipcMain.handle('jira:repo:issue', (e, key, fresh) => repoJira(e, async creds => 
   repoIssueCache.set(id, { at: Date.now(), issue });
   return { ok: true, issue };
 }));
-ipcMain.handle('jira:repo:transitions', (e, key) => repoJira(e, async creds => {
+ipcMain.handle('jira:repo:transitions', (e, key) => anyJira(e, async creds => {
   if (!validKey(key)) return { ok: false, error: 'Not an issue key.' };
   return { ok: true, transitions: await jira.transitions(creds, key) };
 }));
-ipcMain.handle('jira:repo:transition', (e, key, transitionId) => repoJira(e, async creds => {
+ipcMain.handle('jira:repo:transition', (e, key, transitionId) => anyJira(e, async creds => {
   if (!validKey(key)) return { ok: false, error: 'Not an issue key.' };
   await jira.transition(creds, key, String(transitionId));
   repoJiraChanged(creds, key);
@@ -1076,10 +1169,25 @@ async function smokeRun(W) {
   }
   const cards = await W.win.webContents.executeJavaScript(
     `[...document.querySelectorAll('.card')].map(c => c.innerText.replace(/\\s+/g, ' ').trim().slice(0, 160))`);
-  lines.push(`SMOKE HOME ${cards.length} cards`, ...cards.map(c => '  ' + c));  // the Integrations and Clone dialogs open and close without errors
+  lines.push(`SMOKE HOME ${cards.length} cards`, ...cards.map(c => '  ' + c));
+  // the bottom bar's setup checks: wait for them, report, screenshot with the panel open
+  let envBar = '';
+  for (let i = 0; i < 150 && (!envBar || envBar === 'Checking setup…'); i++) {
+    envBar = await W.win.webContents.executeJavaScript(`document.getElementById('envTxt').innerText`);
+    if (envBar === 'Checking setup…') await sleep(200);
+  }
+  const envPanel = await W.win.webContents.executeJavaScript(`({ open: !document.getElementById('envPanel').hidden, rows: document.querySelectorAll('#envList .erow').length,
+    bad: document.querySelectorAll('#envList .erow.e-bad').length })`);
+  lines.push(`SMOKE ENV bar="${envBar.replace(/s+/g, ' ')}" panel=${envPanel.open ? 'open' : 'closed'} rows=${envPanel.rows} bad=${envPanel.bad} inset=${W.inset || 0}`);
+  if (process.env.GG_SMOKE_SHOT) {
+    if (!envPanel.open) await W.win.webContents.executeJavaScript(`document.getElementById('envBtn').click()`);
+    await sleep(300);
+    await saveShot(W.win.webContents, 'home-env.png', lines);
+    if (!envPanel.open) await W.win.webContents.executeJavaScript(`document.getElementById('envBtn').click()`);
+  }  // the Integrations and Clone dialogs open and close without errors
   const dlg = await W.win.webContents.executeJavaScript(`(async () => {
     const wait = ms => new Promise(r => setTimeout(r, ms));
-    document.getElementById('intBtn').click(); await wait(500);
+    document.getElementById('intSide').click(); await wait(500);
     const ints = document.querySelectorAll('#dlg .itab').length;
     // the drawer's resize edge: drag to 600px, then reset
     const grip = document.querySelector('#dlg .dgrip'), box = document.querySelector('#dlg .dbox');
@@ -1101,7 +1209,7 @@ async function smokeRun(W) {
   };
   const jr = await wc.executeJavaScript(`(async () => {
     const wait = ms => new Promise(r => setTimeout(r, ms)), q = id => document.getElementById(id);
-    q('intBtn').click(); await wait(500);
+    q('intSide').click(); await wait(500);
     document.querySelector('.itab[data-tab="jira"]').click(); await wait(500);
     const card = !!q('jiTpl'); q('jiPrefs').open = true; await wait(300);
     const preview = q('jiPrev').textContent;
@@ -1182,9 +1290,9 @@ async function smokeRun(W) {
       comments: [{ author: 'Steve Oliveira', created: now - 7200e3, html: '<p>Looks good on staging, moving to <b>UAT</b>.</p>' }, { author: 'Marcos Ferreira', created: now - 86400e3, html: '<p>PR is up.</p>' }] };
     renderDetail();
     await new Promise(r => setTimeout(r, 500)); // a handler that tried to run would show up as a page error
-    const rich = document.querySelector('#tdDesc .rich').innerHTML;
+    const rich = document.querySelector('#tdBody .rich').innerHTML;
     const safe = !/<script|<img|onerror|javascript:/i.test(rich) && rich.includes('href="https://example.atlassian.net/browse/CPQ-500"') && !window.__xss;
-    const meta = document.querySelectorAll('#tdMeta .tmi, #tdHead > span').length, buttons = document.querySelectorAll('.jt .igo, .jt .c-go').length;
+    const meta = document.querySelectorAll('#tdMeta .tmi, #tdHead > span, #tdHead > button').length, buttons = document.querySelectorAll('.jt .igo, .jt .c-go').length;
     return { branch: document.getElementById('swName') && document.getElementById('swName').value, repos: document.querySelectorAll('#swRepo option').length,
       existing: document.querySelectorAll('#swExisting .xrow').length, bases: document.querySelectorAll('#swBases option').length, error: SW && SW.branches && SW.branches.error,
       formHidden: document.getElementById('swNewRow').hidden && document.getElementById('swGo').hidden, newButton: !document.getElementById('swNew').hidden,
@@ -1253,9 +1361,16 @@ async function smokeRun(W) {
     // Jira knows): only reported, since it depends on your Jira; GG_SMOKE_SHOT adds screenshots
     const jv = await R.view.webContents.executeJavaScript(`(async () => {
       const wait = ms => new Promise(r => setTimeout(r, ms)), q = s => document.querySelector(s);
-      for (let i = 0; i < 60 && q('#jpill') && q('#jpill').hidden && !q('#side .jdot'); i++) await wait(100);
+      for (let i = 0; i < 60 && q('#jpill') && q('#jpill').hidden; i++) await wait(100);
       const pill = q('#jpill') && !q('#jpill').hidden ? q('#jpill').innerText.replace(/\\s+/g, ' ') : '';
-      const dots = [...document.querySelectorAll('#side .jdot')].map(d => d.title.split('\\n')[0]);
+      // the current branch's panel: click it open, read its Jira key, close it again
+      const cur = q('#side .sb-item.cur');
+      let dots = [];
+      if (cur) {
+        cur.click(); await wait(300);
+        dots = [...document.querySelectorAll('#sbpanel .sbm-jira .jkey')].map(a => a.textContent);
+        if (q('#side .sb-item.cur.open')) q('#side .sb-item.cur').click();
+      }
       let card = false, prefill = '';
       if (pill && q('#rows .row.wip')) {
         q('#rows .row.wip').click(); await wait(1200);
@@ -1263,7 +1378,7 @@ async function smokeRun(W) {
       }
       return { pill, dots, card, prefill };
     })()`);
-    lines.push(`SMOKE JIRA REPO pill=${jv.pill || '-'} dots=${jv.dots.join(', ') || '-'} card=${jv.card} prefill="${jv.prefill}"`);
+    lines.push(`SMOKE JIRA REPO pill=${jv.pill || '-'} details=${jv.dots.join(', ') || '-'} card=${jv.card} prefill="${jv.prefill}"`);
     if (jv.pill) {
       // After Push, the whole way through Jira but without moving anything: "move it to" its own status
       const [key, ...st] = jv.pill.split(' '), keep = state.jiraPrefs;
@@ -1310,6 +1425,10 @@ async function smokeRun(W) {
     lines.push(`SMOKE ${R.errors.length || !pg.drawerOk ? 'FAIL' : 'OK'} [${p}] side=${locate(p).side} rows=${pg.rows} sidebar=${pg.side} homeButton=${pg.home} drawer: ${pg.drawer}`,
       ...R.errors.map(m => 'SMOKE ERROR ' + m));
     showHome(W);
+  }
+  if (W.repos.length) {
+    const vb = W.repos[0].view.getBounds(), cb = W.win.getContentBounds();
+    lines.push(`SMOKE LAYOUT view=${vb.height} content=${cb.height} inset=${W.inset || 0} ${vb.height === cb.height - (W.inset || 0) ? 'OK' : 'FAIL'}`);
   }
   if (W.homeErrors.length) { failed = true; lines.push(...W.homeErrors.map(m => 'SMOKE HOME ERROR ' + m)); }
   console.log(lines.join('\n'));

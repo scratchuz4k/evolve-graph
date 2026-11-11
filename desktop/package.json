@@ -4,15 +4,38 @@
   "version": "0.1.0",
   "private": true,
   "description": "Desktop shell for evolve-graph: starts the server itself, one per window",
+  "author": "Marcos Ferreira",
   "main": "main.js",
   "type": "commonjs",
   "scripts": {
     "postinstall": "node node_modules/electron/install.js",
     "start": "electron .",
     "dev": "electron . --dev",
-    "shortcut": "powershell -ExecutionPolicy Bypass -File scripts/install-shortcut.ps1"
+    "shortcut": "powershell -ExecutionPolicy Bypass -File scripts/install-shortcut.ps1",
+    "dist": "electron-builder --win nsis",
+    "dist:dir": "electron-builder --win dir"
+  },
+  "build": {
+    "appId": "io.evolvegraph.desktop",
+    "productName": "evolve-graph",
+    "directories": { "output": "dist", "buildResources": "build" },
+    "files": ["*.js", "*.html", "package.json", "!dist/**", "!scripts/**"],
+    "extraResources": [
+      { "from": "../server.py", "to": "server.py" },
+      { "from": "../web", "to": "web" }
+    ],
+    "win": { "target": "nsis", "icon": "build/icon.ico" },
+    "nsis": {
+      "oneClick": true,
+      "perMachine": false,
+      "createDesktopShortcut": true,
+      "createStartMenuShortcut": true,
+      "shortcutName": "evolve-graph",
+      "artifactName": "evolve-graph-setup-${version}.exe"
+    }
   },
   "devDependencies": {
-    "electron": "45.3.0"
+    "electron": "45.3.0",
+    "electron-builder": "26.18.0"
   }
 }

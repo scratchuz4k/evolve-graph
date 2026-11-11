@@ -9,6 +9,7 @@
 <link rel="icon" href="icon.svg" type="image/svg+xml">
 <link rel="apple-touch-icon" href="icon-192.png">
 <link rel="stylesheet" href="style.css">
+<link rel="stylesheet" href="ticket.css">
 <link rel="stylesheet" href="jira.css">
 </head>
 <body>
@@ -49,7 +50,9 @@
   <div id="colhead" class="cols"><div>Graph</div><div>Description</div><div>Author</div><div>Date</div><div>SHA</div></div>
   <div id="vp" tabindex="0"><div id="spacer"><svg id="graph"></svg><div id="rows"></div></div></div>
   <div id="diff" hidden>
-    <div class="dbar"><span class="t" id="dtitle"></span><button class="btn" id="dclose" title="Close (Esc)">Close</button></div>
+    <div class="dbar"><span class="t" id="dtitle"></span>
+      <span class="dzoom" title="Code size: Ctrl + mouse wheel, Ctrl+= / Ctrl+− / Ctrl+0"><button class="ib" id="dzout" title="Smaller (Ctrl+−)">−</button><button class="dzv" id="dzval" title="Reset to 100% (Ctrl+0)">100%</button><button class="ib" id="dzin" title="Bigger (Ctrl+=)">+</button></span>
+      <button class="btn" id="dclose" title="Close (Esc)">Close</button></div>
     <div class="dwrap" id="dbody"></div>
   </div>
   <div id="cedit" hidden>
@@ -83,13 +86,6 @@
     <input id="minput" hidden autocomplete="off" spellcheck="false">
     <label class="chk" id="mcheckw" hidden><input type="checkbox" id="mcheck"> <span id="mchecklabel"></span></label>
     <div class="mbtns"><button class="btn" id="mcancel" hidden>Cancel</button><button class="btn" id="mclose">Close</button></div>
-  </div>
-</div>
-<div id="prd" hidden>
-  <div class="prbox" role="dialog" aria-modal="true" aria-labelledby="prhead">
-    <div class="dhead"><span class="dkind" id="prhead">New pull request</span><code class="dsha" id="prsub"></code><span class="sp"></span><button class="ib" id="prx" title="Close (Esc)"><svg class="ic" viewBox="0 0 16 16"><path d="M4 4l8 8M12 4l-8 8" fill="none" stroke="currentColor" stroke-width="1.6"/></svg></button></div>
-    <div class="prmain" id="prbody"></div>
-    <div class="prfoot"><span class="prerr" id="prerr"></span><button class="btn" id="prcancel">Cancel</button><button class="btn primary" id="prgo" title="Create pull request (Ctrl+Enter)">Create pull request</button></div>
   </div>
 </div>
 <div class="menu ctx" id="ctx" role="menu" hidden></div>

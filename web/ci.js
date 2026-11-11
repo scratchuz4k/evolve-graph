@@ -7,7 +7,8 @@ const RECENT = 50, TIPS = 60, TICK = 45000;
 const LABEL = { failure: 'failing', pending: 'running', success: 'passed', neutral: 'skipped / neutral' };
 const C = {
   data: new Map(), // sha -> {state, counts, checks}
-  want: [], extra: [], // recent commits + branch tips; commits opened in the drawer
+  want: [], extra: [], // recent commits + local branch tips; commits opened in the drawer or a branch panel
+  queued: new Set(), // asked about from a branch panel, no answer yet (shows "Loading…")
   repo: null, off: !api, error: '', busy: false, again: false, last: 0, deb: 0,
   get: null, // {commitAt(i), detail()} from app.js
   pop: null, popSha: null, pinned: false, hoverT: 0, hideT: 0,
@@ -42,16 +43,27 @@ const listHtml = r => `<div class="ci-list">${r.checks.map(itemHtml).join('')}</
 
 // ------------------------------------------------------------------ asking the main process
 
-/** Which commits to ask about: the newest rows and the branch tips (not the whole history). */
+/**
+ * Which commits to ask about: the newest rows and the local branches' tips (not the whole
+ * history). Remote branches are asked about when their panel opens (ciPanel).
+ */
 export function ciWatch(refs, commits) {
   if (C.off && !api) return;
   const want = [];
   for (const c of commits) { if (!c.wip) want.push(c.h); if (want.length >= RECENT) break; }
-  const tips = [...refs.filter(r => r.type === 'branch'), ...refs.filter(r => r.type === 'remote')].map(r => r.target);
+  const tips = refs.filter(r => r.type === 'branch').map(r => r.target);
   C.want = [...new Set([...want, ...tips.slice(0, TIPS)])];
   clearTimeout(C.deb);
   C.deb = setTimeout(refresh, 600); // a repository change reloads several times in a row
 }
+/** A branch panel opened: ask about its tip now if we know nothing about it yet (it shows "Loading…" meanwhile). */
+export function ciPanel(sha) {
+  if (!api || C.off || !sha || C.data.has(sha) || C.queued.has(sha)) return;
+  C.queued.add(sha);
+  C.extra = [sha, ...C.extra.filter(x => x !== sha)].slice(0, 20);
+  refresh();
+}
+const loadingFor = h => !C.off && !C.data.has(h) && C.queued.has(h);
 // finished results are kept for the session; running ones and "nothing yet" are asked again
 const stale = h => { const r = C.data.get(h); return !r || r.state === 'pending' || !r.state; };
 async function refresh() {
@@ -66,15 +78,16 @@ async function refresh() {
     if (!res) return;
     if (res.off) { // GitHub not connected, or not a GitHub repository
       C.off = true; C.repo = null; C.error = '';
-      if (C.data.size) { C.data.clear(); redraw(); }
+      C.data.clear(); redraw();
       return;
     }
     C.off = false;
     if (!res.ok) { C.error = res.error || 'GitHub checks could not be read.'; redraw('detail'); return; }
     C.repo = res.repo; C.error = '';
     for (const [h, r] of Object.entries(res.results || {})) C.data.set(h, r);
-    redraw();
   } catch { /* main process without CI support: stay quiet */ } finally {
+    for (const h of ask) C.queued.delete(h); // answered (or failed): no more "Loading…"
+    redraw();
     C.busy = false;
     if (C.again) { C.again = false; setTimeout(refresh, 0); }
   }
@@ -100,11 +113,42 @@ export function ciDecorate(what) {
       if (old) old.remove();
       if (r && r.state) it.querySelector('.ab').insertAdjacentHTML('beforebegin', dot(r.state, h));
     }
+    // an expanded branch's details: a bar of the states, the summary, then every check
+    for (const box of document.querySelectorAll('.sb-more .sbm-ci')) {
+      const h = box.parentElement.dataset.t, r = C.data.get(h), wait = loadingFor(h);
+      const on = wait || !!(r && r.state && r.checks && r.checks.length);
+      box.className = on ? 'sbm-ci sbm-row' : 'sbm-ci';
+      box.innerHTML = wait ? `<span class="sbm-ic" title="Checks">${CHECK_IC}</span><div class="sbm-v"><span class="sbm-load"><i class="sbm-spin"></i>Loading checks…</span></div>`
+        : on ? sideChecks(h, r) : '';
+    }
   }
   if (!what || what === 'detail') decorateDetail();
   if (C.popSha && C.pop && !C.pop.hidden) fillPop(C.popSha);
 }
 const redraw = what => ciDecorate(what);
+
+const CHECK_IC = '<svg class="ic" viewBox="0 0 16 16"><g fill="none" stroke="currentColor" stroke-width="1.4"><circle cx="8" cy="8" r="6"/><path d="m5.4 8.2 1.8 1.8 3.4-3.7" stroke-linecap="round" stroke-linejoin="round"/></g></svg>';
+const SIDE_MAX = 5; // checks shown before "+N more"
+const sideAll = new Set(); // commits whose whole list is unfolded
+/** A branch's checks in its sidebar details: failing and running first (as GitHub lists them), then passed and skipped. */
+function sideChecks(sha, r) {
+  const order = { failure: 0, pending: 1, success: 2, neutral: 3 };
+  const list = [...r.checks].sort((a, b) => order[a.state] - order[b.state]);
+  const all = sideAll.has(sha), shown = all ? list : list.slice(0, SIDE_MAX), tot = list.length;
+  const bar = ['success', 'pending', 'failure', 'neutral'].filter(k => r.counts[k])
+    .map(k => `<i class="ci-${k}" style="flex:${r.counts[k]}" title="${r.counts[k]} ${LABEL[k]}"></i>`).join('');
+  const item = c => {
+    const url = safeUrl(c.url), tag = url ? 'a' : 'span';
+    const time = c.state === 'pending' ? (c.started ? ciDuration(Date.now() - c.started) : '') : ciDuration(c.duration);
+    return `<${tag} class="sbc-it"${url ? ` href="${esc(url)}" target="_blank" rel="noopener noreferrer"` : ''} title="${esc([c.name, c.label, c.app].filter(Boolean).join('\n'))}">`
+      + `${dot(c.state)}<span class="sbc-nm">${esc(c.name)}</span><span class="sbc-tm">${esc(time)}</span></${tag}>`;
+  };
+  return `<span class="sbm-ic st-${r.state}" title="Checks">${CHECK_IC}</span><div class="sbm-v">`
+    + `<div class="sbc-head"><span class="sbc-sum">${esc(ciSummary(r))}</span><span class="sbc-bar">${bar}</span></div>`
+    + `<div class="sbc-list">${shown.map(item).join('')}</div>`
+    + (tot > SIDE_MAX ? `<button class="sbm-lnk" data-ciall="${sha}">${all ? 'Show fewer' : `+${tot - SIDE_MAX} more`}</button>` : '')
+    + '</div>';
+}
 
 function decorateDetail() {
   const d = C.get.detail(), box = $('#detail');
@@ -171,6 +215,13 @@ export function ciInit(get) {
   document.addEventListener('click', e => {
     const d = e.target.closest && e.target.closest('.ci-dot[data-ci]');
     if (d) { e.stopPropagation(); e.preventDefault(); return showPop(d, true); }
+    const more = e.target.closest && e.target.closest('[data-ciall]');
+    if (more) { // a branch's details: all its checks, or the first few again
+      e.stopPropagation(); e.preventDefault();
+      const h = more.dataset.ciall;
+      if (sideAll.has(h)) sideAll.delete(h); else sideAll.add(h);
+      return ciDecorate('side');
+    }
     if (C.pop && !C.pop.hidden && !e.target.closest('#cipop')) hidePop();
   }, true);
   document.addEventListener('dblclick', e => { if (e.target.closest && e.target.closest('.ci-dot[data-ci]')) e.stopPropagation(); }, true);
