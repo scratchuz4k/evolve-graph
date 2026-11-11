@@ -138,6 +138,10 @@
     background: var(--panel); border-left: 1px solid var(--line); box-shadow: -14px 0 36px rgba(0,0,0,.38); animation: slidein .2s ease;
   }
   .dbox.wide { width: min(760px, 100%) }
+  .dgrip { position: absolute; left: -3px; top: 0; bottom: 0; width: 7px; z-index: 2; cursor: col-resize }
+  .dgrip:hover, body.resizing .dgrip { background: color-mix(in srgb, var(--acc) 45%, transparent) }
+  body.resizing, body.resizing * { cursor: col-resize !important; user-select: none }
+  body.resizing .dbox { animation: none }
   #dlg.closing { animation: fadeout .16s ease forwards }
   #dlg.closing .dbox { animation: slideout .16s ease forwards }
   @keyframes slidein { from { transform: translateX(100%) } }

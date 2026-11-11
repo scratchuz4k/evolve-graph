@@ -771,13 +771,18 @@ async function smokeRun(W) {
     const wait = ms => new Promise(r => setTimeout(r, ms));
     document.getElementById('intBtn').click(); await wait(500);
     const ints = document.querySelectorAll('#dlg .itab').length;
+    // the drawer's resize edge: drag to 600px, then reset
+    const grip = document.querySelector('#dlg .dgrip'), box = document.querySelector('#dlg .dbox');
+    applyDrawerWidth(600); const resized = box.offsetWidth === 600; applyDrawerWidth(0);
+    const gripOk = !!grip && resized;
     document.querySelector('#dlg [data-close]').click();
     document.getElementById('cloneBtn').click(); await wait(500);
     const modes = document.querySelectorAll('#dlg .seg button').length, form = !!document.getElementById('clName');
     document.querySelector('#dlg [data-close]').click(); await wait(400); // the drawer slides out
-    return { ints, modes, form, closed: document.getElementById('dlg').hidden };
+    return { ints, modes, form, gripOk, closed: document.getElementById('dlg').hidden };
   })()`);
-  lines.push(`SMOKE DIALOGS integrations=${dlg.ints} cloneModes=${dlg.modes} cloneForm=${dlg.form} closed=${dlg.closed}`);
+  if (!dlg.gripOk || !dlg.closed) failed = true;
+  lines.push(`SMOKE DIALOGS integrations=${dlg.ints} cloneModes=${dlg.modes} cloneForm=${dlg.form} resizable=${dlg.gripOk} closed=${dlg.closed}`);
   // Jira: settings card + branch preview; My issues and Start work with made-up issues (no network)
   const wc = W.win.webContents, shot = async name => {
     if (!process.env.GG_SMOKE_SHOT) return;

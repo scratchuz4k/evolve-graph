@@ -151,14 +151,45 @@ $('grid').addEventListener('dragend', () => { dragPath = null; document.querySel
 
 let dlgLocked = false; // a clone is running: the dialog stays open
 // One side drawer for Integrations, Clone and Start work. cls 'wide' for Integrations (tabs).
+// Its left edge resizes it (double-click resets); the width is remembered per kind (normal / wide).
+const drawerKey = () => 'gg:homeDrawerW:' + ($('dlg').querySelector('.dbox').classList.contains('wide') ? 'wide' : 'normal');
+function applyDrawerWidth(w, save) {
+  const box = $('dlg').querySelector('.dbox');
+  if (!w) { box.style.width = ''; } else {
+    w = Math.round(Math.max(380, Math.min(w, innerWidth - 120)));
+    box.style.width = w + 'px';
+  }
+  if (save) try { w ? localStorage.setItem(drawerKey(), String(w)) : localStorage.removeItem(drawerKey()); } catch { /* storage unavailable */ }
+}
 function openDialog(html, cls = '') {
   clearTimeout(closeDialog.t);
   const d = $('dlg'), box = d.querySelector('.dbox');
   d.classList.remove('closing');
   box.className = 'dbox' + (cls ? ' ' + cls : '');
-  box.innerHTML = html;
+  box.innerHTML = '<div class="dgrip" title="Drag to resize · double-click to reset"></div>' + html;
+  let w = 0;
+  try { w = +localStorage.getItem(drawerKey()) || 0; } catch { /* storage unavailable */ }
+  applyDrawerWidth(w);
   d.hidden = false;
 }
+$('dlg').addEventListener('pointerdown', e => {
+  const g = e.target.closest('.dgrip');
+  if (!g || e.button !== 0) return;
+  e.preventDefault();
+  g.setPointerCapture(e.pointerId);
+  document.body.classList.add('resizing');
+  const move = ev => applyDrawerWidth(innerWidth - ev.clientX);
+  const up = () => {
+    g.removeEventListener('pointermove', move);
+    g.removeEventListener('lostpointercapture', up);
+    document.body.classList.remove('resizing');
+    const w = parseInt($('dlg').querySelector('.dbox').style.width, 10);
+    if (w) applyDrawerWidth(w, true);
+  };
+  g.addEventListener('pointermove', move);
+  g.addEventListener('lostpointercapture', up);
+});
+$('dlg').addEventListener('dblclick', e => { if (e.target.closest('.dgrip')) applyDrawerWidth(0, true); });
 function closeDialog() {
   if (dlgLocked || $('dlg').hidden) return;
   CL = null;
