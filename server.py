@@ -1002,7 +1002,7 @@ class Handler(BaseHTTPRequestHandler):
 def open_browser(url):
     try:
         if 'microsoft' in platform.release().lower():  # WSL: open the Windows browser
-            subprocess.Popen(['explorer.exe', url], stdout=subprocess.DEVNULL,
+            subprocess.Popen(['explorer.exe', url], stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
                              stderr=subprocess.DEVNULL)
         else:
             webbrowser.open(url)
@@ -1057,8 +1057,10 @@ def main(argv=None):
     READ_ONLY = a.read_only
     if a.exit_with_stdin:
         threading.Thread(target=exit_on_stdin_eof, daemon=True).start()
+    # stdin=DEVNULL everywhere: on Windows, handing a child the stdin pipe that the
+    # exit-with-stdin thread is blocked reading makes process creation hang.
     r = subprocess.run(['git', '-C', a.repo, 'rev-parse', '--show-toplevel'],
-                       capture_output=True, text=True)
+                       capture_output=True, text=True, stdin=subprocess.DEVNULL)
     if r.returncode:
         sys.exit(f'git-graph: not a git repository: {os.path.abspath(a.repo)}')
     REPO, DEV = r.stdout.strip(), a.dev

@@ -929,6 +929,7 @@ async function load(first) {
     renderHeader();
     renderSidebar();
     renderActions();
+    if (DESKTOP && window.gitGraph.report) window.gitGraph.report({ branch: st.branch, op: st.op }); // tab bar
     if (first) {
       const hi = S.idx.get(st.dirty ? 'WIP' : st.head);
       render();

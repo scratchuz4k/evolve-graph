@@ -14,13 +14,17 @@ from http.server import ThreadingHTTPServer
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 import server  # noqa: E402
 
+# Same results in WSL and on Windows: Git for Windows enables CRLF conversion by default.
+# (Applies to every git the tests and the server start; the user's own config is untouched.)
+os.environ.update(GIT_CONFIG_COUNT='1', GIT_CONFIG_KEY_0='core.autocrlf', GIT_CONFIG_VALUE_0='false')
+
 
 def sh(repo, *args):
     subprocess.run(['git', '-C', repo, *args], check=True, capture_output=True)
 
 
 def write(repo, name, text):
-    with open(os.path.join(repo, name), 'w') as f:
+    with open(os.path.join(repo, name), 'w', newline='') as f:  # exactly these bytes, no CRLF on Windows
         f.write(text)
 
 
@@ -222,6 +226,7 @@ class WriteTest(unittest.TestCase):
         with self.assertRaises(ValueError):
             server.post_pull({'mode': 'yolo'})
 
+    @unittest.skipIf(os.name == 'nt', 'Windows does not allow "*" in file names')
     def test_literal_pathspec(self):
         write(self.repo, '*.txt', 'star\n')  # must not stage every .txt
         write(self.repo, 'a.txt', 'changed\n')

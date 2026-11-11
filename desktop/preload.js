@@ -7,4 +7,6 @@ contextBridge.exposeInMainWorld('gitGraph', {
   recent: () => ipcRenderer.invoke('gg:recent'),
   openRecent: p => ipcRenderer.invoke('gg:openRecent', p),
   restartServer: () => ipcRenderer.invoke('gg:restartServer'),
+  // branch / merge state for the tab bar
+  report: info => ipcRenderer.send('gg:report', info),
 });

@@ -3,8 +3,9 @@
 Local, GitKraken-style commit graph viewer with the basic git actions: stage, commit, fetch,
 pull, push.
 
-- **Desktop app (Electron, Windows):** each window opens one repository and starts its own
-  server for it. Repos in WSL are handled inside WSL, so git runs at native speed.
+- **Desktop app (Electron, Windows):** tabs, one repository per tab, mixing WSL and Windows
+  repos. Each tab starts its own server next to the repo's files (in WSL, or on Windows), so
+  git always runs at native speed and reports status correctly.
 - **Server + browser:** a small Python server runs plain `git` commands and serves the web UI
   on `127.0.0.1`. No dependencies beyond Python 3.8+ and git.
 
@@ -82,7 +83,10 @@ pull, push.
 
 ## Desktop app
 
-Needs Node.js on Windows, and WSL with `python3` and `git` (the server runs there).
+Needs Node.js on Windows, plus:
+- for repos in WSL: WSL with `python3` and `git` (the tab's server runs there);
+- for repos on a Windows drive: Python 3 for Windows and Git for Windows (the server runs on
+  Windows). Set `GG_PYTHON` to `python.exe`'s full path if `python` isn't on PATH.
 
 ```powershell
 cd D:\projetos\git-graph\desktop
@@ -91,17 +95,28 @@ npm start            # or: npm run dev
 npm run shortcut     # adds "git-graph" to the Start menu (remove: scripts\install-shortcut.ps1 -Uninstall)
 ```
 
-- **File → Open Repository…** (Ctrl+O) picks a folder. It starts in `\\wsl.localhost\`; pick a
-  distro, then the repo. Windows-drive repos (`D:\...`) also work, through `/mnt/d` in WSL.
-- **Open Recent**, **New Window** (Ctrl+Shift+N). The last repo reopens on launch.
-- Each window owns one server (`server.py --port 0 --exit-with-stdin`). Closing the window
-  closes the server's stdin and it exits, so nothing keeps running.
-- `npm run dev` passes `--dev` to the server: it restarts on `.py` changes and the page reloads
-  on `web/` changes. Changes to `desktop/main.js` need an app restart.
-- State (recent repos, window size) is in `%APPDATA%\git-graph\state.json`.
-- Smoke test: `$env:GG_SMOKE='\\wsl.localhost\Ubuntu\home\you\repo'; npx electron .` opens
-  the repo, lets the page load, prints `SMOKE OK <url> rows=… sidebar=…` (or `SMOKE FAIL` plus
-  every console error) and quits with exit code 0 / 1.
+**Tabs**
+- Each tab is one repository with its own server, started next to the files:
+  `\\wsl.localhost\<distro>\…` → `wsl.exe -d <distro> -- python3 server.py`, a drive path like
+  `D:\…` → `python server.py` with Git for Windows. The tab shows `WSL` or `WIN`.
+- **Ctrl+T** / **+** new tab (welcome screen with Open and the recent list), **Ctrl+O** open a
+  repository (in a new tab, or in the current one if it's empty; switches to it if it's
+  already open), **Ctrl+W** or middle-click close (the last tab closes the window),
+  **Ctrl+Tab** / **Ctrl+Shift+Tab** (or Ctrl+PgDn / PgUp) cycle, **Ctrl+1…9** jump. Drag tabs to
+  reorder. A dot on the tab: spinner = starting, yellow = merge/rebase in progress, red = failed.
+- Each tab keeps its own page: switching is instant and keeps scroll, selection, the commit
+  message and an open conflict editor.
+- Open tabs come back on the next start; only the active one starts its server right away, the
+  others when you first click them.
+- Closing a tab closes its server's stdin and the server exits (WSL or Windows): nothing keeps
+  running. **New Window** (Ctrl+Shift+N) for side by side.
+- `npm run dev` passes `--dev` to the servers: they restart on `.py` changes and pages reload on
+  `web/` changes. Changes to `desktop/*.js` need **View → Restart App** (Ctrl+Alt+R).
+- State (recent repos, open tabs, window size) is in `%APPDATA%\git-graph\state.json`.
+- Smoke test: `$env:GG_SMOKE='\\wsl.localhost\Ubuntu\home\you\repo;D:\some\repo'; npx electron .`
+  opens each repo in a tab, lets the pages load, prints one `SMOKE OK … side=wsl|windows rows=…`
+  line per tab (or `SMOKE FAIL` plus every console error) and the tab bar, then quits with exit
+  code 0 / 1. It doesn't touch your saved tabs or recent list.
 
 If `node_modules\electron\dist\electron.exe` is missing after `npm install`, run
 `node node_modules/electron/install.js` (the postinstall script does this).
@@ -129,8 +144,9 @@ installed window still needs the server running; the Electron app doesn't.
 
 ```powershell
 npm test             # both suites
-npm run test:py      # API tests against a throwaway repo (runs in WSL)
-npm run test:js      # graph layout tests (node:test)
+npm run test:py      # API tests against throwaway repos, in WSL
+npm run test:py:win  # the same tests with Windows Python + Git for Windows
+npm run test:js      # graph layout + conflict parser tests (node:test)
 ```
 
 ## Layout
@@ -145,8 +161,9 @@ web/layout.js      lane algorithm (pure function, unit tested)
 web/conflict.js    conflict-marker parser for the conflict editor (unit tested)
 web/sw.js          service worker for the browser install (not used in Electron)
 web/manifest.webmanifest, web/icon*.{svg,png}
-desktop/main.js    Electron main: windows, menu, one server process per window
-desktop/preload.js window.gitGraph API for pages (open repo, recent list)
+desktop/main.js    Electron main: windows, tabs (one view + one server per tab), menu
+desktop/preload.js window.gitGraph API for pages (open repo, recent list, report to tab bar)
+desktop/tabs.*     tab bar page + its preload (tabs-preload.js)
 desktop/start.*    welcome / loading / error screen
 desktop/build/icon.ico
 desktop/scripts/install-shortcut.ps1
@@ -208,8 +225,7 @@ POSTs need the header `X-Git-Graph: 1`, return `{ok, output}`, or `{error}` with
 ## Ideas
 
 - Packaged installer (electron-builder) so it doesn't need `npm install`
-- Windows-drive repos with native Windows git instead of going through `/mnt`
-- Tabs for several repos in one window
+- Drag a tab out into its own window
 - Avatars (Gravatar or GitHub)
 - Stash entries in the graph
 - File tree view in the detail panel
