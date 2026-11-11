@@ -3,6 +3,7 @@ import { parseConflicts, choose, buildResult } from './conflict.js';
 import { ciInit, ciWatch, ciDecorate } from './ci.js';
 import { initJira, jiraRefresh, jiraSidebar, jiraCard, jiraPrefill, jiraOnlyPrefix, jiraAfterPush } from './jira.js';
 import { initOpenIn } from './openin.js';
+import { diffHtml } from './diffview.js';
 
 const ROW = 28, LANE = 16, PAD = 14, PAGE = 1500;
 const DESKTOP = !!(window.gitGraph && window.gitGraph.desktop); // running inside the Electron shell
@@ -819,35 +820,6 @@ function renderActions() {
 
 // ------------------------------------------------------------------ diff overlay
 
-function diffHtml(t) {
-  if (!t || !t.trim()) return '<div class="empty">No textual changes</div>';
-  const L = t.split('\n');
-  if (L[L.length - 1] === '') L.pop();
-  if (L.length > 60000) L.length = 60000;
-  let o = 0, n = 0, inH = false;
-  const out = [];
-  const meta = l => out.push(`<tr class="mt"><td class="ln"></td><td class="ln"></td><td>${esc(l)}</td></tr>`);
-  for (const l of L) {
-    if (l.startsWith('diff ')) { inH = false; continue; }
-    if (l.startsWith('@@')) {
-      inH = true;
-      const m = /^@@ -(\d+)(?:,\d+)? \+(\d+)/.exec(l);
-      if (m) { o = +m[1]; n = +m[2]; }
-      out.push(`<tr class="hk"><td class="ln"></td><td class="ln"></td><td>${esc(l)}</td></tr>`);
-      continue;
-    }
-    if (!inH) {
-      if (/^(Binary files|new file mode|deleted file mode|old mode|new mode|similarity index|rename from|rename to|copy from|copy to)/.test(l)) meta(l);
-      continue;
-    }
-    const ch = l[0], s = esc(l.slice(1));
-    if (ch === '+') out.push(`<tr class="ad"><td class="ln"></td><td class="ln">${n++}</td><td><span class="sg">+</span>${s}</td></tr>`);
-    else if (ch === '-') out.push(`<tr class="dl"><td class="ln">${o++}</td><td class="ln"></td><td><span class="sg">-</span>${s}</td></tr>`);
-    else if (ch === '\\') meta(l);
-    else out.push(`<tr><td class="ln">${o++}</td><td class="ln">${n++}</td><td><span class="sg"> </span>${s}</td></tr>`);
-  }
-  return `<table class="dt">${out.join('')}</table>`;
-}
 async function openDiff(fi) {
   const d = S.detail, f = d && d.files[fi];
   if (!f) return;
@@ -865,7 +837,7 @@ async function openDiff(fi) {
   try {
     const r = await api('/api/diff?' + q);
     if (t !== S.ftok) return;
-    body.innerHTML = diffHtml(r.diff) + (r.truncated ? '<div class="empty">Diff truncated (too large)</div>' : '');
+    body.innerHTML = diffHtml(r.diff, f.path) + (r.truncated ? '<div class="empty">Diff truncated (too large)</div>' : '');
   } catch (e) { if (t === S.ftok) body.innerHTML = `<div class="empty err">${esc(e.message)}</div>`; }
 }
 // ------------------------------------------------------------------ conflict editor
@@ -1462,6 +1434,45 @@ $('#side').addEventListener('input', e => { if (e.target.id === 'sbq') { S.sbq =
 let qt = 0;
 $('#q').addEventListener('input', () => { clearTimeout(qt); qt = setTimeout(() => doSearch(), 150); });
 $('#dclose').addEventListener('click', closeDiff);
+
+// Code size in the diff view: Ctrl + wheel (or a pinch) over the code, Ctrl+= / Ctrl+- / Ctrl+0
+// while a diff is open (the page takes the key first, so the View menu's whole-window zoom stays
+// for everything else), and the bar's − 100% + buttons. Remembered.
+const DZ = { def: 13, min: 9, max: 26, px: 13, acc: 0 };
+try { DZ.px = Math.min(DZ.max, Math.max(DZ.min, +localStorage.getItem('gg:codeSize') || DZ.def)); } catch { /* storage unavailable */ }
+function setCodeSize(px) {
+  px = Math.min(DZ.max, Math.max(DZ.min, Math.round(px)));
+  const body = $('#dbody'), at = body.scrollHeight ? body.scrollTop / body.scrollHeight : 0, left = body.scrollLeft / (body.scrollWidth || 1);
+  DZ.px = px;
+  document.body.style.setProperty('--dfs', px + 'px');
+  $('#dzval').textContent = Math.round(px / DZ.def * 100) + '%';
+  $('#dzout').disabled = px <= DZ.min;
+  $('#dzin').disabled = px >= DZ.max;
+  body.scrollTop = at * body.scrollHeight; // the same code stays in view
+  body.scrollLeft = left * body.scrollWidth;
+  try { px === DZ.def ? localStorage.removeItem('gg:codeSize') : localStorage.setItem('gg:codeSize', String(px)); } catch { /* storage unavailable */ }
+}
+const zoomCode = dir => setCodeSize(dir ? DZ.px + dir : DZ.def);
+function codeZoomKey(e) {
+  if ($('#diff').hidden || !(e.ctrlKey || e.metaKey) || e.altKey) return false;
+  const dir = e.key === '=' || e.key === '+' ? 1 : e.key === '-' || e.key === '_' ? -1 : e.key === '0' ? 0 : null;
+  if (dir === null) return false;
+  e.preventDefault();
+  zoomCode(dir);
+  return true;
+}
+$('#dbody').addEventListener('wheel', e => {
+  if (!(e.ctrlKey || e.metaKey)) return;
+  e.preventDefault(); // not the window's zoom
+  DZ.acc += e.deltaMode ? e.deltaY * 40 : e.deltaY;
+  if (Math.abs(DZ.acc) < 40) return; // a trackpad sends many small steps
+  zoomCode(DZ.acc < 0 ? 1 : -1);
+  DZ.acc = 0;
+}, { passive: false });
+$('#dzin').addEventListener('click', () => zoomCode(1));
+$('#dzout').addEventListener('click', () => zoomCode(-1));
+$('#dzval').addEventListener('click', () => zoomCode(0));
+setCodeSize(DZ.px);
 // drag an edge to resize: set(x) while dragging, done() once released
 function grip(el, cls, set, done) {
   el.addEventListener('pointerdown', e => {
@@ -1494,6 +1505,7 @@ document.addEventListener('keydown', e => {
     else if (e.key === 'Enter' && e.target.id === 'minput') { e.preventDefault(); closeModal(true); }
     return;
   }
+  if (codeZoomKey(e)) return;
   if (!$('#prd').hidden) { prKey(e, inp); return; }
   if (msg && e.key === 'Enter' && (e.ctrlKey || e.metaKey)) { e.preventDefault(); doCommit(); return; }
   if (msg && e.key === 'Enter' && e.target.id === 'csum') { e.preventDefault(); $('#cdesc').focus(); return; }

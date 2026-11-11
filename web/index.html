@@ -49,7 +49,9 @@
   <div id="colhead" class="cols"><div>Graph</div><div>Description</div><div>Author</div><div>Date</div><div>SHA</div></div>
   <div id="vp" tabindex="0"><div id="spacer"><svg id="graph"></svg><div id="rows"></div></div></div>
   <div id="diff" hidden>
-    <div class="dbar"><span class="t" id="dtitle"></span><button class="btn" id="dclose" title="Close (Esc)">Close</button></div>
+    <div class="dbar"><span class="t" id="dtitle"></span>
+      <span class="dzoom" title="Code size: Ctrl + mouse wheel, Ctrl+= / Ctrl+− / Ctrl+0"><button class="ib" id="dzout" title="Smaller (Ctrl+−)">−</button><button class="dzv" id="dzval" title="Reset to 100% (Ctrl+0)">100%</button><button class="ib" id="dzin" title="Bigger (Ctrl+=)">+</button></span>
+      <button class="btn" id="dclose" title="Close (Esc)">Close</button></div>
     <div class="dwrap" id="dbody"></div>
   </div>
   <div id="cedit" hidden>

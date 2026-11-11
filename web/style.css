@@ -3,6 +3,11 @@
   --sel: #2c3b55; --hov: #252a33; --hit: #3d3620; --acc: #4ea1ff; --add: #57c785; --del: #f06a6a;
   --addbg: rgba(87,199,133,.13); --delbg: rgba(240,106,106,.14); --hk: #26314a; --btn: #2b2f38;
   --sb: rgba(255,255,255,.13); --sbh: rgba(255,255,255,.26);
+  /* diff view: syntax, brackets by depth, changed words */
+  --h-cm: #6a9955; --h-cm-hot: #b5e8a0; --h-st: #ce9178; --h-kw: #c586c0; --h-nu: #b5cea8; --h-fn: #dcdcaa; --h-ty: #4ec9b0;
+  --h-va: #9cdcfe; --h-pr: #9cdcfe; --h-op: #a7b0bd; --h-tg: #569cd6; --h-at: #9cdcfe;
+  --h-b0: #e3c15a; --h-b1: #cf8ad3; --h-b2: #5aa8f0; --dgut: rgba(0,0,0,.14);
+  --cw-add: rgba(46,190,90,.50); --cw-del: rgba(248,81,73,.48);
 }
 @media (prefers-color-scheme: light) {
   :root {
@@ -10,6 +15,10 @@
     --sel: #dbe8ff; --hov: #f0f3f7; --hit: #fff3bf; --acc: #0969da; --add: #1a7f37; --del: #cf222e;
     --addbg: #e6ffec; --delbg: #ffebe9; --hk: #ddf4ff; --btn: #eceff3;
     --sb: rgba(0,0,0,.16); --sbh: rgba(0,0,0,.32);
+    --h-cm: #2e7d32; --h-cm-hot: #0b4f12; --h-st: #0a3069; --h-kw: #cf222e; --h-nu: #0550ae; --h-fn: #8250df; --h-ty: #953800;
+    --h-va: #0550ae; --h-pr: #0550ae; --h-op: #57606a; --h-tg: #116329; --h-at: #0550ae;
+    --h-b0: #b08800; --h-b1: #a626a4; --h-b2: #0969da; --dgut: rgba(0,0,0,.03);
+    --cw-add: #8ddb9c; --cw-del: rgba(255,129,130,.45);
   }
 }
 * { box-sizing: border-box }
@@ -330,16 +339,40 @@ body.drawer:not(.pinned) #diff, body.drawer:not(.pinned) #cedit { right: var(--d
 .dbar { display: flex; align-items: center; gap: 10px; padding: 8px 12px; border-bottom: 1px solid var(--line); background: var(--panel); flex: none }
 .dbar .t { flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 600 }
 .dwrap { flex: 1; overflow: auto }
-.dt { border-collapse: collapse; font-size: 12px; line-height: 1.5; min-width: 100%; tab-size: 4 }
-.dt td { padding: 0 8px; white-space: pre; vertical-align: top }
-.dt .ln { color: var(--mut); text-align: right; user-select: none; width: 1%; opacity: .7 }
-.dt .sg { user-select: none; display: inline-block; width: 1.2em; color: var(--mut) }
+/* code size: − 100% + */
+.dzoom { display: inline-flex; align-items: center; gap: 1px; padding: 1px; border: 1px solid var(--line); border-radius: 6px; flex: none }
+.dzoom .ib { width: 24px; height: 22px; font-size: 15px; line-height: 1 }
+.dzoom .ib:disabled { opacity: .35; cursor: default; background: none }
+.dzv { min-width: 46px; height: 22px; padding: 0 4px; border: 0; border-radius: 4px; background: none; color: var(--mut); font: 12px ui-monospace, Consolas, monospace; cursor: pointer }
+.dzv:hover { background: var(--hov); color: var(--fg) }
+/* the diff table (web/diffview.js): editor-sized text, quiet line numbers, a bar on changed rows */
+.dt { border-collapse: collapse; font-size: var(--dfs, 13px); line-height: calc(var(--dfs, 13px) * 1.54); min-width: 100%; tab-size: 4; font-variant-ligatures: none }
+.dt td { padding: 0 12px 0 10px; white-space: pre; vertical-align: top }
+.dt .ln { color: var(--mut); text-align: right; user-select: none; width: 1%; min-width: 4ch; padding: 0 8px; font-size: calc(var(--dfs, 13px) - 1.5px); opacity: .55; background: var(--dgut) }
+.dt td.ln + td.ln { border-right: 1px solid var(--line) }
+.dt .sg { user-select: none; display: inline-block; width: 1.4em; color: var(--mut) }
 .dt tr.ad { background: var(--addbg) }
 .dt tr.dl { background: var(--delbg) }
-.dt tr.ad .sg { color: var(--add) }
-.dt tr.dl .sg { color: var(--del) }
-.dt tr.hk td { background: var(--hk); color: var(--mut); padding: 2px 8px }
+.dt tr.ad td.ln, .dt tr.dl td.ln { opacity: .8; background: none }
+.dt tr.ad td:first-child { box-shadow: inset 3px 0 var(--add) }
+.dt tr.dl td:first-child { box-shadow: inset 3px 0 var(--del) }
+.dt tr.ad .sg { color: var(--add); font-weight: 700 }
+.dt tr.dl .sg { color: var(--del); font-weight: 700 }
+.dt tr.hk td { background: var(--hk); color: var(--mut); padding: 3px 10px; font-size: calc(var(--dfs, 13px) - 1px); border-top: 1px solid var(--line); border-bottom: 1px solid var(--line) }
+.dt tr.hk td.ln { opacity: 1 }
+.dt tr.gap td { height: 14px; padding: 0 }
 .dt tr.mt td { color: var(--mut); font-style: italic }
+/* syntax colours */
+.dt .h-cm { color: var(--h-cm) } .dt .h-st { color: var(--h-st) } .dt .h-kw { color: var(--h-kw) }
+.dt .h-nu { color: var(--h-nu) } .dt .h-fn { color: var(--h-fn) } .dt .h-ty { color: var(--h-ty) }
+.dt .h-va { color: var(--h-va) } .dt .h-pr { color: var(--h-pr) } .dt .h-op { color: var(--h-op) }
+.dt .h-tg { color: var(--h-tg) } .dt .h-at { color: var(--h-at) }
+.dt .h-b0 { color: var(--h-b0) } .dt .h-b1 { color: var(--h-b1) } .dt .h-b2 { color: var(--h-b2) }
+/* the words that changed on an edited line: one continuous, stronger mark; a changed comment greener */
+.dt .cw { border-radius: 3px; padding: 1px 0 }
+.dt tr.ad .cw { background: var(--cw-add) }
+.dt tr.dl .cw { background: var(--cw-del) }
+.dt .cw .h-cm { color: var(--h-cm-hot) }
 
 /* server-down screen */
 #offline { position: fixed; inset: 0; z-index: 8; background: var(--bg); display: flex; align-items: center; justify-content: center; padding: 16px }

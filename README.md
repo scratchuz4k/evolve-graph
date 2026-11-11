@@ -86,6 +86,9 @@ the branch that came in; click to jump), then the changed files.
   - Or resolve in your own editor and press `+` to mark it resolved.
 - **Commit:** select the `// WIP` row. Files are split into Unstaged and Staged; hover a file for
   `+` / `−`, or use Stage all / Unstage all. Click a file for its diff (staged or working tree).
+- **Diff view:** syntax colours (brackets by depth), the changed words of an edited line marked.
+  Code size: Ctrl + mouse wheel over the code, Ctrl+= / Ctrl+− / Ctrl+0 while a diff is open, or
+  the − 100% + buttons in its bar (remembered).
   Write a summary (and optional description), tick **Amend** to rewrite the last commit, then
   **Commit** or Ctrl+Enter. The message survives refreshes.
 - git never prompts: `GIT_TERMINAL_PROMPT=0`, SSH in batch mode. Failures show git's own output.
@@ -401,6 +404,7 @@ web/layout.js      lane algorithm (pure function, unit tested)
 web/conflict.js    conflict-marker parser for the conflict editor (unit tested)
 web/ci.js          GitHub CI status dots, check list popover and drawer section (desktop app only)
 web/jira.*         Jira in the repository view: issue pill + card + ticket, sidebar dots, summary prefill, Move to…, After Push (desktop only)
+web/diffview.js    diff view table: syntax colours (brackets by depth) and changed words on edited lines (unit tested)
 web/openin.js      desktop only: Open in VS Code / terminal / Explorer buttons and file menus
 web/sw.js          service worker for the browser install (not used in Electron)
 web/manifest.webmanifest, web/icon*.{svg,png}   icon: a seedling growing out of two commits
@@ -415,7 +419,7 @@ desktop/start.*    welcome / loading / error screen
 desktop/build/icon.ico
 desktop/scripts/install-shortcut.ps1
 scripts/make_icons.py   renders PNG + ICO icons (npm run icons)
-tests/             test_server.py (unittest); layout, conflict, github, github-pulls, github-ci, legacy-token, envcheck, jira, open .test.js (node:test)
+tests/             test_server.py (unittest); layout, conflict, github, github-pulls, github-ci, legacy-token, envcheck, jira, open, diffview .test.js (node:test)
 ```
 
 ## API
