@@ -29,9 +29,12 @@
 html, body { margin: 0; height: 100%; background: var(--bg); color: var(--fg); font: 13px/1.4 system-ui, -apple-system, "Segoe UI", sans-serif }
 code, .mono, .sh, .dt { font-family: ui-monospace, "Cascadia Code", Consolas, monospace }
 body {
-  display: grid; grid-template-rows: 44px minmax(0,1fr); grid-template-columns: 230px minmax(0,1fr) 440px;
-  grid-template-areas: "top top top" "side main detail"; overflow: hidden;
+  --sw: 230px; --dw: 460px; --dwr: min(var(--dw), calc(100vw - 24px)); /* sidebar, drawer width */
+  display: grid; grid-template-rows: 44px minmax(0,1fr); grid-template-columns: var(--sw) minmax(0,1fr) 0;
+  grid-template-areas: "top top top" "side main dock"; overflow: hidden;
 }
+body.pinned.drawer { grid-template-columns: var(--sw) minmax(0,1fr) var(--dwr) } /* pinned: the graph makes room */
+body.resizing, body.resizing * { cursor: col-resize !important; user-select: none }
 
 /* header */
 header { grid-area: top; display: flex; align-items: center; gap: 12px; padding: 0 12px; border-bottom: 1px solid var(--line); background: var(--panel) }
@@ -146,24 +149,73 @@ input[type=checkbox] { width: auto; margin: 0; accent-color: var(--acc) }
 .av { display: inline-flex; align-items: center; justify-content: center; width: 18px; height: 18px; border-radius: 50%; color: #fff; font-size: 9px; font-weight: 700; flex: none }
 .av.lg { width: 34px; height: 34px; font-size: 13px }
 
-/* detail panel */
-#detail { grid-area: detail; overflow: auto; border-left: 1px solid var(--line); background: var(--panel) }
+/* detail drawer: slides in over the graph from the right; pinned = docked beside it */
+#drawer {
+  position: fixed; top: 44px; right: 0; bottom: 0; z-index: 7; width: var(--dwr); display: flex;
+  background: var(--panel); border-left: 1px solid var(--line); box-shadow: -14px 0 36px rgba(0,0,0,.38);
+  transform: translateX(100%); visibility: hidden; transition: transform .2s ease, visibility 0s linear .2s;
+}
+body.drawer #drawer { transform: none; visibility: visible; transition: transform .2s ease }
+body.pinned #drawer { box-shadow: none }
+body.resizing #drawer { transition: none }
+#dgrip { position: absolute; left: -3px; top: 0; bottom: 0; width: 7px; z-index: 4; cursor: col-resize }
+#dgrip:hover, body.resizing #dgrip { background: color-mix(in srgb, var(--acc) 45%, transparent) }
+#detail { flex: 1; min-width: 0; overflow: auto }
+/* the diff / conflict views stay visible next to the floating drawer */
+body.drawer:not(.pinned) #diff, body.drawer:not(.pinned) #cedit { right: var(--dwr) }
+.dhead {
+  position: sticky; top: 0; z-index: 3; display: flex; align-items: center; gap: 4px; height: 40px; padding: 0 8px 0 16px;
+  background: var(--panel); border-bottom: 1px solid var(--line);
+}
+.dkind { font-size: 11px; font-weight: 600; text-transform: uppercase; letter-spacing: .05em; color: var(--mut); margin-right: 4px; white-space: nowrap }
+.dsha { font-size: 12px; padding: 1px 6px; border-radius: 4px; background: var(--btn) }
+.sp { flex: 1 }
+.ib { display: inline-flex; align-items: center; justify-content: center; width: 26px; height: 26px; padding: 0; border: 0; border-radius: 5px; background: none; color: var(--mut); cursor: pointer; flex: none }
+.ib .ic { width: 14px; height: 14px }
+.ib:hover { background: var(--hov); color: var(--fg) }
+.ib.on { color: var(--acc) }
 .empty { padding: 24px; color: var(--mut); text-align: center }
 .err { color: var(--del) }
+.fg { color: var(--fg) }
 .dsec { padding: 14px 16px; border-bottom: 1px solid var(--line) }
-.dsubj { font-size: 15px; font-weight: 600; margin-bottom: 6px; word-break: break-word }
-.dbody { white-space: pre-wrap; word-break: break-word; margin: 6px 0 8px; font: 12.5px/1.5 ui-monospace, Consolas, monospace; color: var(--mut) }
-.who { display: flex; gap: 10px; align-items: flex-start; margin-bottom: 10px }
+.dsubj { font-size: 15px; font-weight: 600; line-height: 1.35; word-break: break-word }
+.dtop .drefs { margin-top: 8px }
+.dbody { white-space: pre-wrap; word-break: break-word; margin: 10px 0 0; font: 12.5px/1.5 ui-monospace, Consolas, monospace; color: var(--mut) }
+.who { display: flex; gap: 10px; align-items: center }
+.wn { flex: 1; min-width: 0 }
+.wn > div { overflow: hidden; text-overflow: ellipsis; white-space: nowrap }
+.wt { text-align: right; white-space: nowrap; font-size: 12px }
+.mrow { display: flex; align-items: center; gap: 8px; margin-top: 10px; font-size: 12px }
+.mrow .av { margin-left: 8px }
+.plist { display: flex; flex-direction: column; gap: 1px; margin-top: 10px; padding-top: 8px; border-top: 1px dashed var(--line) }
+.prow { display: flex; align-items: center; gap: 8px; min-width: 0; margin: 0 -6px; padding: 3px 6px; border-radius: 4px; color: var(--fg); text-decoration: none }
+.prow:hover { background: var(--hov) }
+.prow code { color: var(--acc); flex: none; font-size: 12px }
+.plbl { width: 50px; flex: none; font-size: 10.5px; text-transform: uppercase; letter-spacing: .04em }
+.ps { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--mut) }
 .kv { margin: 4px 0; display: flex; gap: 8px; align-items: center; flex-wrap: wrap }
 .kv a { color: var(--acc); text-decoration: none }
-.fhead { display: flex; justify-content: space-between; padding: 10px 16px 6px; font-weight: 600 }
+.fhead { position: sticky; top: 40px; z-index: 2; display: flex; justify-content: space-between; align-items: center; padding: 10px 16px 6px; font-weight: 600; background: var(--panel) }
+.fstat { display: inline-flex; align-items: center; gap: 6px; font-weight: 600 }
+.sbar { display: inline-flex; width: 56px; height: 6px; border-radius: 3px; overflow: hidden; background: var(--btn) }
+.sbar .a { background: var(--add) }
+.sbar .d { background: var(--del) }
 .note { padding: 0 16px 6px; color: var(--mut); font-size: 12px }
 .add { color: var(--add) }
 .del { color: var(--del) }
 .files { list-style: none; margin: 0; padding: 0 0 16px }
-.files li { display: flex; align-items: center; gap: 8px; padding: 3px 16px; cursor: pointer; white-space: nowrap }
-.files li:hover { background: var(--hov) }
+.files ul { list-style: none; margin: 0; padding: 0 }
+.files li[data-f] { display: flex; align-items: center; gap: 8px; padding: 3px 16px 3px calc(16px + var(--d, 0) * 14px); cursor: pointer; white-space: nowrap }
+.files li[data-f]:hover { background: var(--hov) }
 .files li.on { background: var(--sel) }
+/* file tree: folders (a/b/c chains in one row) that open and close */
+.trow { display: flex; align-items: center; gap: 6px; padding: 3px 16px 3px calc(16px + var(--d, 0) * 14px); cursor: pointer; white-space: nowrap; color: var(--mut); user-select: none }
+.trow:hover { background: var(--hov); color: var(--fg) }
+.tw { width: 12px; flex: none; text-align: center; font-size: 10px; transition: transform .12s }
+.tdir.shut > .trow .tw { transform: rotate(-90deg) }
+.tdir.shut > ul { display: none }
+.dn { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis }
+.tc { font-size: 11px }
 .st { width: 16px; text-align: center; font-weight: 700; font-size: 11px; flex: none }
 .st-A { color: var(--add) } .st-D { color: var(--del) } .st-M { color: #e2b340 }
 .st-R, .st-C { color: var(--acc) } .st-U { color: #e05d9e }
@@ -175,7 +227,7 @@ input[type=checkbox] { width: auto; margin: 0; accent-color: var(--acc) }
 
 /* stage / unstage per file (shown on hover) */
 .fa { flex: none; width: 20px; height: 20px; padding: 0; border: 1px solid var(--line); border-radius: 4px; background: var(--btn); color: var(--fg); font: 700 13px/1 system-ui, sans-serif; cursor: pointer; visibility: hidden }
-.files li:hover .fa, .fa:focus-visible { visibility: visible }
+.files li[data-f]:hover .fa, .fa:focus-visible { visibility: visible }
 .fa:hover { border-color: var(--acc); color: var(--acc) }
 .fhead .btn.sm { font-weight: 400 }
 
@@ -271,10 +323,10 @@ input[type=checkbox] { width: auto; margin: 0; accent-color: var(--acc) }
 #toast { position: fixed; bottom: 16px; left: 50%; transform: translateX(-50%); background: var(--panel); border: 1px solid var(--line); padding: 8px 14px; border-radius: 6px; display: none; z-index: 9 }
 
 @media (max-width: 1200px) {
-  body { grid-template-columns: 200px minmax(0,1fr) 360px }
+  body { --sw: 200px }
   .cols { grid-template-columns: var(--gw, 60px) minmax(0,1fr) 130px 84px 0 }
 }
 @media (max-width: 900px) {
-  body { grid-template-columns: 0 minmax(0,1fr) 320px }
+  body { --sw: 0px }
   #side { display: none }
 }

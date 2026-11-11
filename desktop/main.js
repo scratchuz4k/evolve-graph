@@ -683,9 +683,41 @@ async function smokeRun(W) {
     if (!r.ok) { failed = true; lines.push(`SMOKE FAIL [${p}] ${r.error}`); continue; }
     await sleep(3000);
     const pg = await R.view.webContents.executeJavaScript(
-      `({ rows: document.querySelectorAll('#rows .row').length, side: document.querySelectorAll('#side .sb-item').length, home: !document.querySelector('#home')?.hidden })`);
-    if (R.errors.length) failed = true;
-    lines.push(`SMOKE ${R.errors.length ? 'FAIL' : 'OK'} [${p}] side=${locate(p).side} rows=${pg.rows} sidebar=${pg.side} homeButton=${pg.home}`,
+      `(async () => {
+        const wait = ms => new Promise(r => setTimeout(r, ms)), q = s => document.querySelector(s), b = document.body;
+        const pg = { rows: document.querySelectorAll('#rows .row').length, side: document.querySelectorAll('#side .sb-item').length, home: !q('#home')?.hidden };
+        // detail drawer: closed until a commit is clicked, file tree toggles, Esc closes it
+        const before = b.classList.contains('drawer');
+        q('#rows .row:not(.wip)[data-i]')?.click();
+        await wait(1200);
+        const files = document.querySelectorAll('#detail li[data-f]').length;
+        const open = b.classList.contains('drawer') && !!q('#detail .dhead');
+        q('#detail [data-dact="tree"]')?.click(); await wait(800);
+        const dirs = document.querySelectorAll('#detail .trow').length, treeFiles = document.querySelectorAll('#detail li[data-f]').length;
+        q('#detail [data-dact="tree"]')?.click(); await wait(500);
+        document.activeElement?.blur();
+        document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+        pg.drawer = (before ? 'open-at-start ' : '') + (open ? 'opens' : 'NOT-OPEN') + ' files=' + files + ' tree=' + dirs + 'dirs/' + treeFiles + 'files'
+          + (b.classList.contains('drawer') ? ' NOT-CLOSED' : ' esc-closes');
+        pg.drawerOk = !before && open && files === treeFiles && !b.classList.contains('drawer');
+        return pg;
+      })()`);
+    if (process.env.GG_SMOKE_SHOT) {
+      // GG_SMOKE_SHOT=dir: screenshot of the drawer on a merge commit (or the first commit), list then tree view
+      for (const tree of [false, true]) {
+        await R.view.webContents.executeJavaScript(`(() => {
+          const rows = [...document.querySelectorAll('#rows .row:not(.wip)[data-i]')];
+          (rows.find(r => /Merge/.test(r.textContent)) || rows[0])?.click();
+          setTimeout(() => { if (${tree}) document.querySelector('#detail [data-dact="tree"]')?.click(); }, 900);
+        })()`);
+        await sleep(1800);
+        const img = await R.view.webContents.capturePage();
+        fs.writeFileSync(path.join(process.env.GG_SMOKE_SHOT, `drawer-${SMOKE.indexOf(p)}-${tree ? 'tree' : 'list'}.png`), img.toPNG());
+        if (tree) await R.view.webContents.executeJavaScript(`document.querySelector('#detail [data-dact="tree"]')?.click()`);
+      }
+    }
+    if (R.errors.length || !pg.drawerOk) failed = true;
+    lines.push(`SMOKE ${R.errors.length || !pg.drawerOk ? 'FAIL' : 'OK'} [${p}] side=${locate(p).side} rows=${pg.rows} sidebar=${pg.side} homeButton=${pg.home} drawer: ${pg.drawer}`,
       ...R.errors.map(m => 'SMOKE ERROR ' + m));
     showHome(W);
   }

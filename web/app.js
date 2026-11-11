@@ -18,6 +18,12 @@ const S = {
   autoFetch: (() => { try { const v = localStorage.getItem('gg:autoFetch'); return v === null ? 5 : +v; } catch { return 5; } })(), // minutes, 0 = off
   autoFetchFailed: false, // paused after a failure until a manual Fetch works
   stashes: [],
+  // detail drawer: open/closed, pinned beside the graph (else it floats over it), width, files as a tree
+  drawer: false,
+  pinned: (() => { try { return localStorage.getItem('gg:drawerPin') === '1'; } catch { return false; } })(),
+  dw: (() => { try { return +localStorage.getItem('gg:drawerW') || 0; } catch { return 0; } })(),
+  fileTree: (() => { try { return localStorage.getItem('gg:fileTree') === '1'; } catch { return false; } })(),
+  shut: new Set(), // collapsed folders in the file tree ("area:dir/path")
 };
 const $ = q => document.querySelector(q);
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -28,6 +34,11 @@ const IC = {
   cloud: '<svg class="ic" viewBox="0 0 16 16"><path d="M4.6 13h6.9a3 3 0 0 0 .3-6A4.4 4.4 0 0 0 3.4 8.3 2.4 2.4 0 0 0 4.6 13z" fill="currentColor"/></svg>',
   tag: '<svg class="ic" viewBox="0 0 16 16"><path d="M2 2.5h5.5l6.5 6.5-5 5L2.5 7.5z" fill="none" stroke="currentColor" stroke-width="1.5"/><circle cx="5.3" cy="5.5" r="1.1" fill="currentColor"/></svg>',
   check: '<svg class="ic" viewBox="0 0 16 16"><path d="M3 8.5l3 3 7-7" fill="none" stroke="currentColor" stroke-width="2"/></svg>',
+  copy: '<svg class="ic" viewBox="0 0 16 16"><rect x="5.5" y="5.5" width="8.5" height="8.5" rx="1.5" fill="none" stroke="currentColor" stroke-width="1.4"/><path d="M10.5 3.2A1.5 1.5 0 0 0 9 2H3.5A1.5 1.5 0 0 0 2 3.5V9a1.5 1.5 0 0 0 1.2 1.5" fill="none" stroke="currentColor" stroke-width="1.4"/></svg>',
+  tree: '<svg class="ic" viewBox="0 0 16 16"><path d="M2 3h5M4 3v9.5h3.5M4 8h3.5M9.5 3H14M9.5 8H14M9.5 12.5H14" fill="none" stroke="currentColor" stroke-width="1.5"/></svg>',
+  pin: '<svg class="ic" viewBox="0 0 16 16"><path d="M5.5 2h5M6.5 2v4L4 9h8L9.5 6V2M8 9v5" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round"/></svg>',
+  x: '<svg class="ic" viewBox="0 0 16 16"><path d="M4 4l8 8M12 4l-8 8" fill="none" stroke="currentColor" stroke-width="1.6"/></svg>',
+  folder: '<svg class="ic" viewBox="0 0 16 16"><path d="M1.5 3.5h4.5l1.5 1.5h7v8h-13z" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linejoin="round"/></svg>',
 };
 
 // ------------------------------------------------------------------ helpers
@@ -213,12 +224,14 @@ function ensure(i) {
   else if (y + ROW > vp.scrollTop + vp.clientHeight) vp.scrollTop = y + 2 * ROW - vp.clientHeight;
 }
 function center(i) { const vp = $('#vp'); vp.scrollTop = i * ROW - vp.clientHeight / 2 + ROW / 2; }
-function select(i, how) {
+// open = false keeps the drawer as it is (arrow keys, first load)
+function select(i, how, open = true) {
   const c = S.commits[i];
   if (!c) return;
   if (S.sel !== c.h && isConflictOpen()) closeConflict(); // keep the editor while WIP stays selected
   S.sel = c.h;
   closeDiff();
+  if (open) openDrawer();
   if (how === 'center') center(i); else if (how) ensure(i);
   render();
   clearTimeout(S.selT);
@@ -231,10 +244,65 @@ async function jump(h) {
   select(i, 'center');
 }
 
-// ------------------------------------------------------------------ detail panel
+// ------------------------------------------------------------------ detail drawer
 
-// area: 'unstaged' / 'staged' adds a stage / unstage button to the row (working tree only)
-function fileLi(f, i, area) {
+// The drawer slides in from the right over the graph, or sits beside it when pinned.
+function applyDrawer() {
+  document.body.classList.toggle('drawer', S.drawer);
+  document.body.classList.toggle('pinned', S.pinned);
+  schedule(); // pinned: the graph got narrower / wider
+}
+function openDrawer() { if (!S.drawer) { S.drawer = true; applyDrawer(); } }
+function closeDrawer() {
+  if (!S.drawer) return;
+  S.drawer = false;
+  closeDiff();
+  applyDrawer();
+  if (document.activeElement && $('#drawer').contains(document.activeElement)) document.activeElement.blur();
+}
+function setPinned(on) {
+  S.pinned = on;
+  try { on ? localStorage.setItem('gg:drawerPin', '1') : localStorage.removeItem('gg:drawerPin'); } catch { /* storage unavailable */ }
+  applyDrawer();
+  refreshDrawerHead();
+}
+function setFileTree(on) {
+  S.fileTree = on;
+  try { on ? localStorage.setItem('gg:fileTree', '1') : localStorage.removeItem('gg:fileTree'); } catch { /* storage unavailable */ }
+  if (S.detail) showDetail(S.detail.wip ? 'WIP' : S.detail.h); else refreshDrawerHead();
+}
+function setDrawerWidth(w, save) {
+  S.dw = Math.round(Math.max(340, Math.min(w, innerWidth - 320, 1100)));
+  document.body.style.setProperty('--dw', S.dw + 'px');
+  if (save) try { localStorage.setItem('gg:drawerW', String(S.dw)); } catch { /* storage unavailable */ }
+  schedule();
+}
+// top bar: what is shown, short hash + copy, file view, pin, close
+function drawerHead(kind, h) {
+  const b = (act, icon, title, on) => `<button class="ib${on ? ' on' : ''}" data-dact="${act}" title="${title}">${icon}</button>`;
+  return `<div class="dhead"><span class="dkind">${kind}</span>`
+    + (h ? `<code class="dsha" title="${h}">${h.slice(0, 7)}</code><button class="ib" data-copy="${h}" title="Copy full hash">${IC.copy}</button>` : '')
+    + '<span class="sp"></span>'
+    + b('tree', IC.tree, S.fileTree ? 'Show files as a list' : 'Show files as a folder tree', S.fileTree)
+    + b('pin', IC.pin, S.pinned ? 'Unpin: float over the graph' : 'Pin beside the graph', S.pinned)
+    + b('close', IC.x, 'Close (Esc)')
+    + '</div>';
+}
+function refreshDrawerHead() {
+  const h = $('#detail .dhead');
+  if (!h) return;
+  h.querySelector('[data-dact="tree"]').classList.toggle('on', S.fileTree);
+  h.querySelector('[data-dact="pin"]').classList.toggle('on', S.pinned);
+  h.querySelector('[data-dact="pin"]').title = S.pinned ? 'Unpin: float over the graph' : 'Pin beside the graph';
+  h.querySelector('[data-dact="tree"]').title = S.fileTree ? 'Show files as a list' : 'Show files as a folder tree';
+}
+function setDetailEmpty(msg, err) {
+  $('#detail').innerHTML = drawerHead('') + `<div class="empty${err ? ' err' : ''}">${esc(msg)}</div>`;
+}
+
+// area: 'unstaged' / 'staged' adds a stage / unstage button to the row (working tree only).
+// depth: set in the tree view (indent, file name only).
+function fileLi(f, i, area, depth) {
   const sl = f.path.lastIndexOf('/'), dir = sl >= 0 ? f.path.slice(0, sl + 1) : '', base = f.path.slice(sl + 1);
   const ns = f.bin ? '<span class="mut">bin</span>'
     : f.untracked ? '<span class="chip">new</span>'
@@ -246,25 +314,73 @@ function fileLi(f, i, area) {
   const discard = area && f.st !== 'U' ? `<button class="fa" data-discard="${i}" title="Discard changes to this file">↺</button>` : '';
   const btn = pick + discard + (area === 'unstaged' ? `<button class="fa" data-stage="${i}" title="${f.st === 'U' ? 'Mark resolved (stage as it is now)' : 'Stage file'}">+</button>`
     : area === 'staged' ? `<button class="fa" data-unstage="${i}" title="Unstage file">−</button>` : '');
-  return `<li data-f="${i}" title="${esc(f.old ? f.old + ' → ' + f.path : f.path)}"><span class="st st-${f.st}">${f.st}</span><span class="fp"><bdi><span class="dir">${esc(dir)}</span>${esc(base)}</bdi></span><span class="ns">${ns}</span>${btn}</li>`;
+  const name = depth == null ? `<bdi><span class="dir">${esc(dir)}</span>${esc(base)}</bdi>` : `<bdi>${esc(base)}</bdi>`;
+  return `<li data-f="${i}"${depth == null ? '' : ` style="--d:${depth}"`} title="${esc(f.old ? f.old + ' → ' + f.path : f.path)}"><span class="st st-${f.st}">${f.st}</span><span class="fp">${name}</span><span class="ns">${ns}</span>${btn}</li>`;
+}
+// entries: [{ f, i }] (i = index in S.detail.files). Flat list, or folders when the tree view is on.
+// scope: keeps folder open/closed state apart per list (commit, unstaged, staged).
+function fileList(entries, area, scope = 'c') {
+  if (!S.fileTree) return `<ul class="files">${entries.map(e => fileLi(e.f, e.i, area)).join('')}</ul>`;
+  const root = { dirs: new Map(), files: [] };
+  for (const e of entries) {
+    let n = root;
+    for (const p of e.f.path.split('/').slice(0, -1)) {
+      if (!n.dirs.has(p)) n.dirs.set(p, { dirs: new Map(), files: [] });
+      n = n.dirs.get(p);
+    }
+    n.files.push(e);
+  }
+  const count = n => n.files.length + [...n.dirs.values()].reduce((s, c) => s + count(c), 0);
+  const walk = (n, depth, prefix) => {
+    let h = '';
+    for (const [k, c0] of [...n.dirs].sort((a, b) => a[0].localeCompare(b[0]))) {
+      let name = k, c = c0;
+      while (!c.files.length && c.dirs.size === 1) { const [[k2, c2]] = c.dirs; name += '/' + k2; c = c2; } // a/b/c in one row
+      const path = prefix + name, key = scope + ':' + path, shut = S.shut.has(key);
+      h += `<li class="tdir${shut ? ' shut' : ''}"><div class="trow" data-dir="${esc(key)}" style="--d:${depth}" title="${esc(path)}">`
+        + `<span class="tw">▾</span>${IC.folder}<span class="dn">${esc(name)}</span><span class="mut tc">${count(c)}</span></div>`
+        + `<ul>${walk(c, depth + 1, path + '/')}</ul></li>`;
+    }
+    const base = e => e.f.path.slice(e.f.path.lastIndexOf('/') + 1);
+    for (const e of n.files.sort((a, b) => base(a).localeCompare(base(b)))) h += fileLi(e.f, e.i, area, depth);
+    return h;
+  };
+  return `<ul class="files tree">${walk(root, 0, '')}</ul>`;
+}
+function statBar(A, D) {
+  return A + D ? `<span class="sbar" title="+${A} −${D}"><i class="a" style="flex:${A}"></i><i class="d" style="flex:${D}"></i></span>` : '';
 }
 function filesBlock(files, note) {
   const A = files.reduce((s, f) => s + (f.add || 0), 0), D = files.reduce((s, f) => s + (f.del || 0), 0);
-  return `<div class="fhead"><span>${files.length} file${files.length == 1 ? '' : 's'} changed</span><span><span class="add">+${A}</span> <span class="del">−${D}</span></span></div>`
+  return `<div class="fhead"><span>${files.length} file${files.length == 1 ? '' : 's'} changed</span><span class="fstat"><span class="add">+${A}</span><span class="del">−${D}</span>${statBar(A, D)}</span></div>`
     + (note ? `<div class="note">${note}</div>` : '')
-    + `<ul class="files">${files.map((f, i) => fileLi(f, i)).join('')}</ul>`;
+    + fileList(files.map((f, i) => ({ f, i })), '');
 }
 function commitHtml(d) {
   const nl = d.body.indexOf('\n'), subj = nl < 0 ? d.body : d.body.slice(0, nl), body = nl < 0 ? '' : d.body.slice(nl + 1).trim();
   const r = S.rows[S.idx.get(d.h)], ci = r ? r.c : 0;
-  const committer = (d.cn !== d.an || d.ce !== d.ae) ? `<div class="mut">committed by ${esc(d.cn)} · ${rel(d.ct)}</div>` : '';
-  const parents = d.p.map(p => `<a href="#" data-h="${p}"><code>${p.slice(0, 7)}</code></a>`).join(' ') || '<span class="mut">none (root commit)</span>';
-  return `<div class="dsec"><div class="dsubj">${esc(subj)}</div>${body ? `<pre class="dbody">${esc(body)}</pre>` : ''}<div class="drefs">${refsHtml(d.refs, ci, 20)}</div></div>`
-    + `<div class="dsec"><div class="who">${avatar(d.an, d.ae, 1)}<div><div><b>${esc(d.an)}</b> <span class="mut">&lt;${esc(d.ae)}&gt;</span></div><div class="mut" title="${absd(d.at)}">${absd(d.at)} · ${rel(d.at)}</div>${committer}</div></div>`
-    + `<div class="kv"><span class="mut">commit</span><code>${d.h}</code><button class="btn sm" data-copy="${d.h}">copy</button></div>`
-    + `<div class="kv"><span class="mut">${d.p.length > 1 ? 'parents' : 'parent'}</span>${parents}</div></div>`
-    + filesBlock(d.files, S.stashes.some(s => s.h === d.h) ? 'Stash: changes to tracked files (untracked files it saved are not listed)'
-      : d.p.length > 1 ? 'Merge commit: changes shown against first parent' : '');
+  const stash = S.stashes.some(s => s.h === d.h), merge = d.p.length > 1;
+  const when = t => `<span title="${absd(t)}">${rel(t)}</span>`;
+  // committer only when it says something new: another person (GitHub for PR merges) or a later time (rebase, amend)
+  const otherPerson = d.cn !== d.an || d.ce !== d.ae;
+  const committer = otherPerson || Math.abs(d.ct - d.at) > 60
+    ? `<div class="mrow mut">${otherPerson ? `${avatar(d.cn, d.ce)}<span>committed by <b class="fg">${esc(d.cn)}</b></span>` : '<span>committed</span>'}<span class="sp"></span>${when(d.ct)}</div>` : '';
+  const parent = (p, k) => {
+    const i = S.idx.get(p), c = i != null ? S.commits[i] : null;
+    const lbl = !merge ? 'parent' : k ? 'merged' : 'into';
+    const tip = !merge ? 'Parent commit' : k ? 'Merged-in commit (the branch that was merged)' : 'First parent (the branch merged into)';
+    return `<a href="#" class="prow" data-h="${p}" title="${tip}: ${p}"><span class="plbl mut">${lbl}</span><code>${p.slice(0, 7)}</code><span class="ps">${c ? esc(c.s) : ''}</span></a>`;
+  };
+  return drawerHead(stash ? 'Stash' : merge ? 'Merge commit' : 'Commit', d.h)
+    + `<div class="dsec dtop"><div class="dsubj">${esc(subj)}</div>`
+    + (d.refs && d.refs.length ? `<div class="drefs">${refsHtml(d.refs, ci, 20)}</div>` : '')
+    + (body ? `<pre class="dbody">${esc(body)}</pre>` : '') + '</div>'
+    + `<div class="dsec dmeta"><div class="who">${avatar(d.an, d.ae, 1)}<div class="wn"><div><b>${esc(d.an)}</b></div><div class="mut" title="${esc(d.ae)}">${esc(d.ae)}</div></div>`
+    + `<div class="wt"><div>${rel(d.at)}</div><div class="mut">${absd(d.at)}</div></div></div>`
+    + committer
+    + `<div class="plist">${d.p.map(parent).join('') || '<div class="mut">Root commit (no parent)</div>'}</div></div>`
+    + filesBlock(d.files, stash ? 'Changes to tracked files (untracked files the stash saved are not listed)'
+      : merge ? 'Changes shown against the first parent' : '');
 }
 // Working tree: unstaged + staged lists (like `git status`) and the commit box.
 function wipHtml(d) {
@@ -272,11 +388,11 @@ function wipHtml(d) {
   const sec = (title, files, area, allLabel) =>
     `<div class="fhead"><span>${title} <span class="mut">${files.length}</span></span>`
     + (!ro && files.length ? `<button class="btn sm" data-all="${area}">${allLabel}</button>` : '') + '</div>'
-    + (files.length ? `<ul class="files">${files.map(f => fileLi(f, d.files.indexOf(f), ro ? '' : area)).join('')}</ul>`
+    + (files.length ? fileList(files.map(f => ({ f, i: d.files.indexOf(f) })), ro ? '' : area, area)
       : `<div class="note">${area === 'staged' ? 'Nothing staged yet' : 'No unstaged changes'}</div>`);
   const tools = ro || d.op || d.conflicts.length ? '' : '<div class="wtools"><button class="btn sm" data-wip="stash" title="Save all changes in a stash and clean the working tree">Stash</button>'
     + '<button class="btn sm dangerous" data-wip="discard" title="Throw away all uncommitted changes">Discard all…</button></div>';
-  return `<div class="dsec"><div class="whead"><div><div class="dsubj">Uncommitted changes</div><div class="mut">on ${esc(d.branch || 'detached HEAD')}${d.head ? ' · HEAD ' + d.head.slice(0, 7) : ''}</div></div>${tools}</div></div>`
+  return drawerHead('Working tree') + `<div class="dsec"><div class="whead"><div><div class="dsubj">Uncommitted changes</div><div class="mut">on ${esc(d.branch || 'detached HEAD')}${d.head ? ' · HEAD ' + d.head.slice(0, 7) : ''}</div></div>${tools}</div></div>`
     + opBar(d)
     + sec('Unstaged', d.unstaged, 'unstaged', 'Stage all')
     + sec('Staged', d.staged, 'staged', 'Unstage all')
@@ -338,10 +454,10 @@ function updateCommitBox() {
 async function showDetail(h) {
   const t = ++S.dtok, box = $('#detail');
   const same = S.detail && (S.detail.h || 'WIP') === h;
-  if (!same) box.innerHTML = '<div class="empty">Loading…</div>';
+  if (!same) setDetailEmpty('Loading…');
   let d;
   try { d = await api('/api/commit?h=' + encodeURIComponent(h)); }
-  catch (e) { if (t === S.dtok) box.innerHTML = `<div class="empty err">${esc(e.message)}</div>`; return; }
+  catch (e) { if (t === S.dtok) setDetailEmpty(e.message, true); return; }
   if (t !== S.dtok) return;
   if (d.wip) d.files = [...d.unstaged, ...d.staged]; // one index space for data-f / openDiff
   if (d.wip && d.opMessage && S.draftFrom !== d.opMessage) {
@@ -554,6 +670,7 @@ async function showStash(s) {
   if (isConflictOpen()) closeConflict();
   render();
   document.querySelectorAll('.sb-item.stash').forEach(el => el.classList.toggle('on', +el.dataset.stash === s.index));
+  openDrawer();
   await showDetail(s.h);
 }
 
@@ -933,14 +1050,15 @@ async function load(first) {
     if (first) {
       const hi = S.idx.get(st.dirty ? 'WIP' : st.head);
       render();
-      if (hi != null) select(hi, 'center');
+      if (hi != null) select(hi, 'center', S.pinned); // the floating drawer waits for a click
     } else {
       // keep the same commit at the top of the view
       if (anchor && S.idx.has(anchor)) vp.scrollTop = S.idx.get(anchor) * ROW + off;
       if (S.sel && !S.idx.has(S.sel)) {
         S.sel = null; S.detail = null; closeDiff();
         if (isConflictOpen()) closeConflict();
-        $('#detail').innerHTML = '<div class="empty">Select a commit</div>';
+        setDetailEmpty('Select a commit');
+        if (!S.pinned) closeDrawer();
       } else if (S.sel === 'WIP') showDetail('WIP');
       render();
     }
@@ -1002,6 +1120,18 @@ $('#rows').addEventListener('click', e => {
 });
 $('#detail').addEventListener('click', e => {
   const d = S.detail, files = d && d.files;
+  const act = e.target.closest('[data-dact]');
+  if (act) {
+    const a = act.dataset.dact;
+    return a === 'close' ? closeDrawer() : a === 'pin' ? setPinned(!S.pinned) : setFileTree(!S.fileTree);
+  }
+  const dir = e.target.closest('.trow');
+  if (dir) {
+    const k = dir.dataset.dir, li = dir.parentElement;
+    S.shut.has(k) ? S.shut.delete(k) : S.shut.add(k);
+    li.classList.toggle('shut', S.shut.has(k));
+    return;
+  }
   const sd = e.target.closest('[data-side]');
   if (sd) return doResolveSide(files[+sd.dataset.ci].path, sd.dataset.side);
   const dc = e.target.closest('[data-discard]');
@@ -1175,6 +1305,24 @@ let qt = 0;
 $('#q').addEventListener('input', () => { clearTimeout(qt); qt = setTimeout(() => doSearch(), 150); });
 $('#refresh').addEventListener('click', () => load());
 $('#dclose').addEventListener('click', closeDiff);
+// drag the drawer's left edge to resize it; double-click resets
+$('#dgrip').addEventListener('pointerdown', e => {
+  if (e.button !== 0) return;
+  e.preventDefault();
+  const g = e.currentTarget;
+  g.setPointerCapture(e.pointerId);
+  document.body.classList.add('resizing');
+  const move = ev => setDrawerWidth(innerWidth - ev.clientX);
+  const up = () => {
+    g.removeEventListener('pointermove', move);
+    g.removeEventListener('lostpointercapture', up);
+    document.body.classList.remove('resizing');
+    setDrawerWidth(S.dw, true);
+  };
+  g.addEventListener('pointermove', move);
+  g.addEventListener('lostpointercapture', up);
+});
+$('#dgrip').addEventListener('dblclick', () => setDrawerWidth(460, true));
 document.addEventListener('keydown', e => {
   const inp = e.target.matches && e.target.matches('input,textarea');
   const msg = e.target.id === 'csum' || e.target.id === 'cdesc';
@@ -1196,7 +1344,9 @@ document.addEventListener('keydown', e => {
       e.target.value = '';
       if (e.target.id === 'q') doSearch(); else { S.sbq = ''; renderSidebar(); }
       e.target.blur();
+      return;
     }
+    if (!inp) closeDrawer();
     return;
   }
   if (inp) {
@@ -1206,11 +1356,12 @@ document.addEventListener('keydown', e => {
   if (e.ctrlKey || e.metaKey || e.altKey) return;
   if (e.key === '/') { e.preventDefault(); $('#q').focus(); return; }
   if (e.key === 'r') { load(); return; }
+  if (e.key === 'Enter' && e.target.closest && !e.target.closest('button,a,summary')) { if (S.sel) openDrawer(); return; }
   const dn = e.key === 'ArrowDown' || e.key === 'j', up = e.key === 'ArrowUp' || e.key === 'k';
   if (dn || up) {
     e.preventDefault();
     const cur = S.sel != null && S.idx.has(S.sel) ? S.idx.get(S.sel) : -1;
-    select(Math.min(S.commits.length - 1, Math.max(0, cur + (dn ? 1 : -1))), true);
+    select(Math.min(S.commits.length - 1, Math.max(0, cur + (dn ? 1 : -1))), true, false); // drawer stays as it is
   }
 });
 
@@ -1254,4 +1405,7 @@ $('#install').addEventListener('click', async () => {
 });
 addEventListener('appinstalled', () => { $('#install').hidden = true; toast('Installed. Find git-graph in your Start menu.'); });
 
+if (S.dw) setDrawerWidth(S.dw);
+setDetailEmpty('Select a commit');
+applyDrawer();
 load(true);

@@ -9,6 +9,20 @@ pull, push.
 - **Server + browser:** a small Python server runs plain `git` commands and serves the web UI
   on `127.0.0.1`. No dependencies beyond Python 3.8+ and git.
 
+## Commit drawer
+
+Click a commit (or `// WIP`) and its details slide in from the right over the graph: subject,
+refs, message, author (and committer when it differs: e.g. GitHub for PR merges, or a later
+rebase/amend), parents with their subjects (for a merge: **into** = first parent, **merged** =
+the branch that came in; click to jump), then the changed files.
+
+- **Esc** or `×` closes it (Esc first closes an open diff); **Enter** reopens it. Arrow keys / `j`
+  `k` move through commits without opening it.
+- **Pin** keeps it docked beside the graph instead of floating over it (opens on start).
+- **Folder tree** button: files grouped by folder (single-child chains like `a/b/c` share a
+  row; click a folder to fold it). Applies to the working tree lists too. Remembered.
+- **Resize:** drag its left edge; double-click the edge to reset.
+
 ## Git actions
 
 - **Header:** Fetch (all remotes, prune), Pull, Push. Badges show how far the current branch is
@@ -153,8 +167,9 @@ npm run shortcut     # adds "git-graph" to the Start menu (remove: scripts\insta
   puts those repos on Home, waits for their cards, opens each, prints `SMOKE HOME …` (card text)
   and one `SMOKE OK … side=wsl|windows rows=…` line per repo (or `SMOKE FAIL` plus every console
   error), then quits with exit code 0 / 1. It doesn't touch your saved Home list. It also opens
-  the Integrations and Clone dialogs; `GG_SMOKE_CLONE='url|parent|name;…'` additionally clones
-  through the real Home API.
+  the Integrations and Clone dialogs and checks the commit drawer (opens on click, tree view lists
+  the same files, Esc closes it); `GG_SMOKE_CLONE='url|parent|name;…'` additionally clones
+  through the real Home API, and `GG_SMOKE_SHOT=<folder>` saves screenshots of the drawer.
 
 If `node_modules\electron\dist\electron.exe` is missing after `npm install`, run
 `node node_modules/electron/install.js` (the postinstall script does this).
@@ -194,7 +209,7 @@ git-graph          CLI launcher (works through a symlink)
 server.py          HTTP server + JSON API (all git calls live here)
 web/index.html     page shell
 web/style.css      styles, dark default + light via prefers-color-scheme
-web/app.js         UI: virtualized commit list, sidebar, detail panel, diff view, search
+web/app.js         UI: virtualized commit list, sidebar, commit drawer, diff view, search
 web/layout.js      lane algorithm (pure function, unit tested)
 web/conflict.js    conflict-marker parser for the conflict editor (unit tested)
 web/sw.js          service worker for the browser install (not used in Electron)
@@ -268,7 +283,6 @@ POSTs need the header `X-Git-Graph: 1`, return `{ok, output}`, or `{error}` with
 - Quick switch between repositories (Ctrl+P) without going through Home
 - Avatars (Gravatar or GitHub)
 - Stash entries in the graph
-- File tree view in the detail panel
 - Side-by-side diff
 - Compare two commits
 - More actions: delete remote branch, checkout / cherry-pick / revert a commit, stage hunks
