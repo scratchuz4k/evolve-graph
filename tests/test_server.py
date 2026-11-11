@@ -590,6 +590,37 @@ class WriteTest(unittest.TestCase):
         self.assertEqual(server.repo_status(missing), {'path': missing, 'ok': False, 'error': 'Folder not found'})
         self.assertEqual(server.repo_status(self.tmp)['error'], 'Not a git repository')
 
+    def test_start_branch_from_newest_base(self):
+        # origin/main moved on (pushed from elsewhere): the new branch starts there, after a fetch
+        self.commit_file(self.other, 'o.txt', 'o\n', 'from other')
+        sh(self.other, 'push', '-q')
+        write(self.repo, 'a.txt', 'uncommitted\n')  # comes along
+        r = server.start_branch(self.repo, 'CPQ-7-Add-Thing', 'main', fetch=True)
+        self.assertEqual((r['ok'], r['existed'], r['base']), (True, False, 'origin/main'))
+        self.assertEqual(server.current_branch(), 'CPQ-7-Add-Thing')
+        self.assertEqual(server.head(), server.ref_hash('refs/remotes/origin/main'))
+        self.assertIsNone(server.upstream_of_head())  # first Push publishes it under its own name
+        self.assertEqual([f['path'] for f in server.status_files()], ['a.txt'])
+        # again: only switches to it
+        sh(self.repo, 'switch', '-q', 'main')
+        r = server.start_branch(self.repo, 'CPQ-7-Add-Thing', 'main')
+        self.assertEqual((r['ok'], r['existed']), (True, True))
+        self.assertEqual(server.current_branch(), 'CPQ-7-Add-Thing')
+
+    def test_start_branch_refusals(self):
+        self.assertIn('not a valid branch name', server.start_branch(self.repo, 'bad name', 'main')['error'])
+        self.assertIn('No branch "dev"', server.start_branch(self.repo, 'CPQ-1-x', 'dev')['error'])
+        sh(self.repo, 'branch', 'local-only')  # a base with no remote copy: the local branch is used
+        r = server.start_branch(self.repo, 'CPQ-2-y', 'local-only')
+        self.assertEqual((r['ok'], r['base']), (True, 'local-only'))
+        self.assertEqual(server.start_branch(os.path.join(self.tmp, 'nope'), 'x', 'main')['error'], 'Folder not found')
+
+    def test_start_branch_cli(self):
+        out = subprocess.run([sys.executable, os.path.join(os.path.dirname(server.__file__), 'server.py'),
+                              '--start-branch', self.repo, 'CPQ-9-Cli', 'main'], capture_output=True, text=True,
+                             stdin=subprocess.DEVNULL, timeout=60)
+        self.assertEqual(json.loads(out.stdout), {'ok': True, 'branch': 'CPQ-9-Cli', 'existed': False, 'base': 'origin/main'})
+
     def test_status_cli_many_repos(self):
         out = subprocess.run([sys.executable, os.path.join(os.path.dirname(server.__file__), 'server.py'),
                               '--status', self.repo, self.other], capture_output=True, text=True,

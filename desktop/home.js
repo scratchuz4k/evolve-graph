@@ -26,6 +26,7 @@ function toast(m) {
 async function refresh() {
   if (loading) return;
   loading = true;
+  loadIssues(); // cached for a minute in main; ↻ reloads
   try {
     repos = await api.list();
     render();
@@ -77,6 +78,7 @@ function render() {
   $('count').textContent = repos.length ? `${q ? shown.length + ' of ' : ''}${repos.length}` : '';
   $('fetchAll').disabled = fetching || !repos.length;
   $('fetchLabel').textContent = fetching ? `Fetching… ${repos.length - fetchingPaths.size}/${repos.length}` : 'Fetch all';
+  renderIssues(); // "⑂ checked out in" follows the repositories' branches
 }
 
 async function fetchAll() {
@@ -169,6 +171,7 @@ function openDialog(html) {
 function closeDialog() {
   if (dlgLocked) return;
   CL = null;
+  SW = null;
   $('dlg').hidden = true;
   $('dlg').querySelector('.dbox').innerHTML = '';
 }
@@ -178,11 +181,11 @@ $('dlg').addEventListener('click', e => { if (e.target.closest('[data-close]')) 
 // ------------------------------------------------------------------ integrations
 
 // IN: what the Integrations dialog shows. device = the sign-in code while waiting on GitHub.
-const IN = { then: null, error: '', device: null, setup: false };
+const IN = { then: null, error: '', device: null, setup: false, tab: 'github' };
 const METHOD = { device: 'GitHub sign-in', git: "git's login (Git Credential Manager)", token: 'personal access token' };
 
-async function openIntegrations(then) {
-  Object.assign(IN, { then: then || null, error: '', setup: false });
+async function openIntegrations(then, tab) {
+  Object.assign(IN, { then: then || null, error: '', setup: false }, tab ? { tab } : {});
   renderIntegrations(await api.integrations());
 }
 async function connected(status) {
@@ -222,13 +225,24 @@ function renderIntegrations(st) {
       + '<div class="irow"><input id="ghTok" type="password" placeholder="ghp_… or github_pat_…" autocomplete="off" spellcheck="false"><button class="btn" id="ghOn">Connect</button></div></details>'
       + (st.encryption ? '' : '<div class="err">Windows encryption isn\'t available here: sign-in and tokens can\'t be saved (git\'s login still works).</div>');
   }
-  openDialog(`<div class="dhead"><h3>Integrations</h3><button class="dx" data-close title="Close">×</button></div><div class="dbody">`
-    + `<div class="icard"><div class="ihead"><b>GitHub</b><span class="badge${g.connected ? ' on' : ''}">${g.connected ? 'Connected' : d ? 'Signing in…' : 'Not connected'}</span><span class="sp"></span>`
-    + (g.connected ? '<button class="btn" id="ghOff">Disconnect</button>' : '') + '</div>'
-    + gh + `<div class="err">${esc(IN.error)}</div></div>`
-    + '<div class="icard off"><div class="ihead"><b>Jira</b><span class="badge">Coming later</span></div><div class="help">Your assigned issues on Home, and branches named after an issue.</div></div>'
-    + '</div>');
+  // one tab per integration (left), its settings on the right
+  const tab = (id, name, on, note) => `<button class="itab${IN.tab === id ? ' on' : ''}" data-tab="${id}">`
+    + `<span class="idot${on ? ' on' : ''}"></span><span><b>${name}</b><small>${note}</small></span></button>`;
+  const panel = IN.tab === 'jira' ? jiraCard(st)
+    : `<div class="icard"><div class="ihead"><b>GitHub</b><span class="badge${g.connected ? ' on' : ''}">${g.connected ? 'Connected' : d ? 'Signing in…' : 'Not connected'}</span><span class="sp"></span>`
+      + (g.connected ? '<button class="btn" id="ghOff">Disconnect</button>' : '') + '</div>'
+      + gh + `<div class="err">${esc(IN.error)}</div></div>`;
+  openDialog(`<div class="dhead"><h3>Integrations</h3><button class="dx" data-close title="Close">×</button></div>`
+    + '<div class="itabs"><nav>'
+    + tab('github', 'GitHub', g.connected, g.connected ? '@' + esc(g.login) : 'Clone your repositories')
+    + tab('jira', 'Jira', st.jira.connected, st.jira.connected ? esc(st.jira.site.replace('https://', '')) : 'Issues and branches')
+    + `</nav><div class="dbody">${panel}</div></div>`);
   IN.error = '';
+  document.querySelectorAll('.itab').forEach(b => b.addEventListener('click', async () => {
+    IN.tab = b.dataset.tab;
+    renderIntegrations(await api.integrations());
+  }));
+  if (IN.tab === 'jira') bindJiraCard(st);
   const on = (id, fn) => { const el = $(id); if (el) el.addEventListener('click', fn); };
   const busy = (id, text) => { const b = $(id); if (b) { b.disabled = true; b.textContent = text; } };
   on('ghSignIn', async () => {
@@ -267,6 +281,67 @@ function renderIntegrations(st) {
   on('ghCancel', async () => { await api.githubDeviceCancel(); IN.device = null; renderIntegrations(await api.integrations()); });
   on('ghOff', async () => { renderIntegrations(await api.githubDisconnect()); toast('GitHub disconnected'); });
 }
+// Jira: site + email + API token; then the "Start work" branch name settings
+const SAMPLE = { key: 'CPQ-571', summary: 'Display Cost Price and Sell Price on Quote Items', type: 'Story', project: 'CPQ' };
+function jiraCard(st) {
+  const j = st.jira, p = st.jiraPrefs;
+  const head = `<div class="ihead"><b>Jira</b><span class="badge${j.connected ? ' on' : ''}">${j.connected ? 'Connected' : 'Not connected'}</span><span class="sp"></span>`
+    + (j.connected ? '<button class="btn" id="jiOff">Disconnect</button>' : '') + '</div>';
+  const conn = j.connected
+    ? `<div>Signed in as <b>${esc(j.name)}</b> <span class="mut">${esc(j.email)}</span> on <a class="help" href="${esc(j.site)}" target="_blank" style="color:var(--acc)">${esc(j.site.replace('https://', ''))}</a>.</div>`
+      + '<div class="help">Your open issues show on Home. The API token is stored encrypted by Windows for your user account; Disconnect deletes it '
+      + '(revoke it on <a href="https://id.atlassian.com/manage-profile/security/api-tokens" target="_blank">id.atlassian.com</a> too if you like).</div>'
+    : '<div class="help">Jira Cloud with your Atlassian email and an API token: it sees what you see in Jira, no admin approval needed. '
+      + '<a href="https://id.atlassian.com/manage-profile/security/api-tokens" target="_blank">Create an API token</a> (Security → API tokens → <b>Create API token</b>), then paste it here. Stored encrypted by Windows.</div>'
+      + '<div class="two"><div class="field"><label for="jiSite">Site</label><input id="jiSite" placeholder="your-company.atlassian.net" autocomplete="off" spellcheck="false"></div>'
+      + '<div class="field"><label for="jiEmail">Email</label><input id="jiEmail" placeholder="you@company.com" autocomplete="off" spellcheck="false"></div></div>'
+      + '<div class="irow"><input id="jiTok" type="password" placeholder="API token" autocomplete="off" spellcheck="false"><button class="btn primary" id="jiOn">Connect</button></div>';
+  const prefs = '<details id="jiPrefs"' + (IN.jiraPrefsOpen ? ' open' : '') + '><summary>Start work: branch names</summary><div class="dbody" style="padding:0">'
+    + '<div class="help">Placeholders: <code class="bn">{key}</code> CPQ-571 · <code class="bn">{Summary}</code> summary as written · '
+    + '<code class="bn">{summary}</code> lowercase · <code class="bn">{type}</code> story, bug… · <code class="bn">{project}</code> CPQ. '
+    + 'Spaces and characters git refuses become "-".</div>'
+    + `<div class="two" style="grid-template-columns:1fr 110px 130px"><div class="field"><label for="jiTpl">Template</label><input id="jiTpl" value="${esc(p.template)}" spellcheck="false"></div>`
+    + `<div class="field"><label for="jiMax">Max length</label><input id="jiMax" type="number" min="0" max="250" value="${p.max}" title="0 = no limit"></div>`
+    + `<div class="field"><label for="jiBase">Start from</label><input id="jiBase" value="${esc(p.base)}" spellcheck="false" title="Default base branch (origin/… is used when it exists)"></div></div>`
+    + '<div class="irow"><span class="help" style="flex:1">Example: <code class="bn" id="jiPrev"></code></span><button class="btn" id="jiSave">Save</button></div></div></details>';
+  return `<div class="icard">${head}${conn}${prefs}<div class="err" id="jiErr">${esc(IN.jiraError || '')}</div></div>`;
+}
+function bindJiraCard(st) {
+  IN.jiraError = '';
+  const on = (id, fn) => { const el = $(id); if (el) el.addEventListener('click', fn); };
+  const err = m => { $('jiErr').textContent = m; };
+  on('jiOn', async () => {
+    const b = $('jiOn');
+    b.disabled = true; b.textContent = 'Checking…';
+    const r = await api.jiraConnect({ site: $('jiSite').value, email: $('jiEmail').value, token: $('jiTok').value });
+    if (r && r.ok) {
+      toast(`Jira connected as ${r.status.jira.name}`);
+      renderIntegrations(r.status);
+      loadIssues(true);
+      return;
+    }
+    b.disabled = false; b.textContent = 'Connect';
+    err((r && r.error) || 'Could not connect.');
+  });
+  for (const id of ['jiSite', 'jiEmail', 'jiTok']) if ($(id)) $(id).addEventListener('keydown', e => { if (e.key === 'Enter') $('jiOn').click(); });
+  on('jiOff', async () => { renderIntegrations(await api.jiraDisconnect()); toast('Jira disconnected'); loadIssues(); });
+  const preview = async () => {
+    const sample = (ISS.list && ISS.list[0]) || SAMPLE;
+    const n = await api.jiraBranchName(sample, $('jiTpl').value, parseInt($('jiMax').value, 10) || 0);
+    if ($('jiPrev')) $('jiPrev').textContent = n || '';
+  };
+  if ($('jiTpl')) {
+    $('jiTpl').addEventListener('input', preview);
+    $('jiMax').addEventListener('input', preview);
+    $('jiPrefs').addEventListener('toggle', e => { IN.jiraPrefsOpen = e.target.open; });
+    preview();
+  }
+  on('jiSave', async () => {
+    const r = await api.jiraPrefs({ template: $('jiTpl').value, max: parseInt($('jiMax').value, 10) || 0, base: $('jiBase').value });
+    if (r && r.ok) { toast('Saved'); err(''); } else err((r && r.error) || 'Could not save.');
+  });
+}
+
 api.onGithubDeviceDone(async r => {
   IN.device = null;
   if (r.ok) return connected(r.status);
@@ -274,6 +349,147 @@ api.onGithubDeviceDone(async r => {
   if (!$('dlg').hidden) renderIntegrations(await api.integrations());
   else toast('GitHub sign-in: ' + r.error);
 });
+
+// ------------------------------------------------------------------ My issues (Jira)
+
+const ISS = { list: null, error: '', connected: null, loading: false };
+const TYPE = { bug: ['#e5493a', 'B'], story: ['#63ba3c', 'S'], task: ['#4bade8', 'T'], epic: ['#904ee2', 'E'], 'sub-task': ['#4bade8', '↳'], subtask: ['#4bade8', '↳'] };
+const PRIO = { highest: ['⇈', 'var(--del)'], high: ['↑', 'var(--del)'], medium: ['=', 'var(--warn)'], low: ['↓', 'var(--acc)'], lowest: ['⇊', 'var(--acc)'] };
+const GROUPS = [['indeterminate', 'In progress'], ['new', 'To do'], ['done', 'Done']];
+
+async function loadIssues(fresh) {
+  if (ISS.loading) return;
+  ISS.loading = true;
+  renderIssues();
+  try {
+    const r = await api.jiraIssues(fresh);
+    if (r && r.ok) Object.assign(ISS, { list: r.issues, error: '', connected: true });
+    else if (r && r.notConnected) Object.assign(ISS, { list: null, error: '', connected: false });
+    else Object.assign(ISS, { error: (r && r.error) || 'Could not load your issues.', connected: true });
+  } finally {
+    ISS.loading = false;
+    renderIssues();
+  }
+}
+/** Home repositories whose checked-out branch names this issue. */
+function checkedOutIn(key) {
+  const re = new RegExp(`(^|[^A-Za-z0-9])${key}(?![0-9])`, 'i');
+  return repos.filter(r => { const s = status.get(r.path); return s && s.ok && s.branch && re.test(s.branch); }).map(r => r.title);
+}
+function issueHtml(i) {
+  const [color, glyph] = TYPE[(i.type || '').toLowerCase()] || (i.subtask ? TYPE.subtask : ['#8a909c', (i.type || '?')[0].toUpperCase()]);
+  const [pg, pc] = PRIO[(i.priority || '').toLowerCase()] || ['', ''];
+  const on = checkedOutIn(i.key);
+  return `<div class="issue" data-key="${esc(i.key)}" title="Click to start work: create its branch">`
+    + `<div class="itop"><span class="itype" style="background:${color}" title="${esc(i.type)}">${esc(glyph)}</span>`
+    + `<a class="ikey" href="${esc(i.url)}" target="_blank" title="Open in Jira">${esc(i.key)}</a>`
+    + (i.parent ? `<span class="mut" title="${esc(i.parent.summary)}">in ${esc(i.parent.key)}</span>` : '')
+    + (pg ? `<span class="iprio" style="color:${pc}" title="Priority: ${esc(i.priority)}">${pg} ${esc(i.priority)}</span>` : '') + '</div>'
+    + `<div class="isum">${esc(i.summary)}</div>`
+    + `<div class="imeta"><span class="ist ${esc(i.statusCat)}">${esc(i.status)}</span><span>updated ${rel(i.updated / 1000)}</span>`
+    + (on.length ? `<span class="ion" title="Its branch is checked out in ${esc(on.join(', '))}">⑂ ${esc(on.join(', '))}</span>` : '') + '</div>'
+    + '<button class="btn primary igo" data-start>Start work</button></div>';
+}
+function renderIssues() {
+  const box = $('ilist');
+  $('ireload').hidden = $('ifilter').hidden = !ISS.connected;
+  $('ireload').classList.toggle('spinning', ISS.loading);
+  if (ISS.connected === false) {
+    $('icount').textContent = '';
+    box.innerHTML = '<div class="icta"><div>Connect Jira to see the issues assigned to you here, and create the branch for one in a click.</div>'
+      + '<button class="btn primary" id="iconnect">Connect Jira…</button></div>';
+    return;
+  }
+  if (!ISS.list) {
+    box.innerHTML = ISS.error
+      ? `<div class="icta"><div class="err">${esc(ISS.error)}</div><button class="btn" id="iretry">Try again</button></div>`
+      : '<div style="padding:8px 10px;display:flex;flex-direction:column;gap:10px"><div class="skel" style="width:70%"></div><div class="skel" style="width:90%"></div><div class="skel" style="width:60%"></div></div>';
+    return;
+  }
+  const q = $('ifilter').value.trim().toLowerCase();
+  const list = ISS.list.filter(i => !q || i.key.toLowerCase().includes(q) || i.summary.toLowerCase().includes(q) || i.status.toLowerCase().includes(q));
+  $('icount').textContent = q ? `${list.length} of ${ISS.list.length}` : ISS.list.length;
+  const groups = GROUPS.map(([cat, title]) => [title, list.filter(i => i.statusCat === cat)])
+    .concat([['Other', list.filter(i => !GROUPS.some(([c]) => c === i.statusCat))]]);
+  box.innerHTML = (ISS.error ? `<div class="err" style="margin:4px 8px">${esc(ISS.error)}</div>` : '')
+    + (groups.filter(([, l]) => l.length).map(([title, l]) => `<div class="igroup">${title}<span>${l.length}</span></div>${l.map(issueHtml).join('')}`).join('')
+      || `<div class="icta">${q ? 'No issues match.' : 'Nothing assigned to you that is still open. 🎉'}</div>`);
+}
+$('ilist').addEventListener('click', e => {
+  if (e.target.closest('#iconnect')) return openIntegrations(null, 'jira');
+  if (e.target.closest('#iretry')) return loadIssues(true);
+  if (e.target.closest('a')) return; // the key opens the issue in Jira
+  const it = e.target.closest('.issue');
+  if (it) openStart(ISS.list.find(i => i.key === it.dataset.key));
+});
+$('ifilter').addEventListener('input', renderIssues);
+$('ireload').addEventListener('click', () => loadIssues(true));
+
+// ------------------------------------------------------------------ Start work: the issue's branch
+
+let SW = null;
+async function openStart(issue) {
+  if (!issue) return;
+  const d = await api.jiraStartDefaults(issue);
+  if (!d) return;
+  SW = { issue, repos: d.repos, repo: d.repo || (d.repos[0] && d.repos[0].path), base: d.base, fetch: d.fetch, branch: d.branch, busy: false, error: '' };
+  renderStart();
+}
+function renderStart() {
+  const w = SW, i = w.issue;
+  const pick = w.repos.length
+    ? '<div class="rpick">' + w.repos.map(r => {
+      const s = status.get(r.path), br = s && s.ok ? s.branch || 'detached' : '';
+      return `<label><input type="radio" name="swRepo" value="${esc(r.path)}"${r.path === w.repo ? ' checked' : ''}><b>${esc(r.title)}</b>`
+        + `${SIDE[r.side] ? `<span class="side">${SIDE[r.side]}</span>` : ''}<span class="rb" title="Checked out now">${br ? '⑂ ' + esc(br) : ''}</span></label>`;
+    }).join('') + '</div>'
+    : '<div class="icard">No repositories on Home yet. Add or clone one first.</div>';
+  openDialog(`<div class="dhead"><h3>Start work on ${esc(i.key)}</h3><button class="dx" data-close title="Close">×</button></div><div class="dbody">`
+    + `<div class="wsum">${esc(i.summary)}</div>`
+    + `<div class="field"><label>Repository</label>${pick}</div>`
+    + '<div class="two" style="grid-template-columns:1fr 160px">'
+    + `<div class="field"><label for="swName">Branch</label><input id="swName" value="${esc(w.branch)}" spellcheck="false"></div>`
+    + `<div class="field"><label for="swBase">Start from</label><input id="swBase" value="${esc(w.base)}" spellcheck="false"></div></div>`
+    + `<label class="chk"><input type="checkbox" id="swFetch"${w.fetch ? ' checked' : ''}><span>Fetch first, so it starts from the newest origin/<span id="swBaseEcho">${esc(w.base)}</span></span></label>`
+    + '<div class="help" id="swNote"></div><div class="err" id="swErr"></div></div>'
+    + '<div class="dfoot"><span class="help">The issue itself is not changed in Jira.</span><span class="sp"></span>'
+    + '<button class="btn" data-close>Cancel</button><button class="btn primary" id="swGo">Create branch &amp; open</button></div>');
+  $('swName').addEventListener('input', e => { w.branch = e.target.value; updateStart(); });
+  $('swBase').addEventListener('input', e => { w.base = e.target.value; $('swBaseEcho').textContent = w.base.trim() || '…'; updateStart(); });
+  $('swFetch').addEventListener('change', e => { w.fetch = e.target.checked; });
+  document.querySelectorAll('input[name="swRepo"]').forEach(r => r.addEventListener('change', e => { w.repo = e.target.value; updateStart(); }));
+  $('swGo').addEventListener('click', runStart);
+  $('swName').addEventListener('keydown', e => { if (e.key === 'Enter') runStart(); });
+  updateStart();
+  $('swName').focus();
+}
+function updateStart() {
+  const w = SW;
+  if (!w || !$('swGo')) return;
+  const s = w.repo && status.get(w.repo), cur = s && s.ok ? s.branch : null;
+  const existing = cur && cur === w.branch.trim();
+  $('swNote').innerHTML = existing ? `<span class="ok">Already checked out there:</span> it just opens.`
+    : s && s.ok && s.dirty ? `⚠ ${s.dirty} uncommitted file${s.dirty == 1 ? '' : 's'} there come along to the new branch (git refuses if they conflict).` : '';
+  $('swGo').disabled = w.busy || !w.repo || !w.branch.trim() || !w.base.trim();
+  $('swGo').textContent = w.busy ? (w.fetch ? 'Fetching & creating…' : 'Creating…') : existing ? 'Open' : 'Create branch & open';
+  for (const el of document.querySelectorAll('.dbox input, .dbox [data-close]')) el.disabled = w.busy;
+}
+async function runStart() {
+  const w = SW;
+  if (!w || w.busy || $('swGo').disabled) return;
+  w.busy = dlgLocked = true;
+  $('swErr').textContent = '';
+  updateStart();
+  const r = await api.jiraStart({ repo: w.repo, project: w.issue.project, branch: w.branch.trim(), base: w.base.trim(), fetch: w.fetch });
+  w.busy = dlgLocked = false;
+  if (!r || !r.ok) {
+    $('swErr').textContent = (r && r.error) || 'Could not create the branch.';
+    return updateStart();
+  }
+  closeDialog();
+  toast((r.existed ? `Switched to ${r.branch}` : `Created ${r.branch} from ${r.base}`) + (r.fetchError ? ` (fetch failed: ${r.fetchError})` : ''));
+  refresh();
+}
 
 // ------------------------------------------------------------------ clone
 
@@ -319,7 +535,7 @@ function renderClone() {
   $('clOpen').checked = c.open;
   $('clOpen').addEventListener('change', e => { c.open = e.target.checked; });
   if ($('clFilter')) { $('clFilter').addEventListener('input', renderList); $('clFilter').focus(); $('clReload').addEventListener('click', () => loadRepos(true)); }
-  if ($('clConnect')) $('clConnect').addEventListener('click', () => openIntegrations(openClone));
+  if ($('clConnect')) $('clConnect').addEventListener('click', () => openIntegrations(openClone, 'github'));
   renderList();
   updateClone();
 }

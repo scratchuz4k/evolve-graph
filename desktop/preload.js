@@ -34,6 +34,14 @@ contextBridge.exposeInMainWorld('homeApi', {
   onGithubDeviceDone: cb => ipcRenderer.on('int:github:deviceDone', (_, r) => cb(r)),
   githubDisconnect: () => ipcRenderer.invoke('int:github:disconnect'),
   githubRepos: fresh => ipcRenderer.invoke('int:github:repos', !!fresh),
+  // Jira: the API token goes in once (connect) and never comes back out
+  jiraConnect: creds => ipcRenderer.invoke('int:jira:connect', creds),
+  jiraDisconnect: () => ipcRenderer.invoke('int:jira:disconnect'),
+  jiraPrefs: prefs => ipcRenderer.invoke('int:jira:prefs', prefs),
+  jiraIssues: fresh => ipcRenderer.invoke('jira:issues', !!fresh),
+  jiraBranchName: (issue, template, max) => ipcRenderer.invoke('jira:branchName', issue, template, max),
+  jiraStartDefaults: issue => ipcRenderer.invoke('jira:startDefaults', issue),
+  jiraStart: opts => ipcRenderer.invoke('jira:start', opts),
   // clone
   cloneDefaults: () => ipcRenderer.invoke('clone:defaults'),
   clonePickParent: start => ipcRenderer.invoke('clone:pickParent', start),

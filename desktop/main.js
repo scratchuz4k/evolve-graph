@@ -16,6 +16,7 @@ const { spawn } = require('node:child_process');
 const fs = require('node:fs');
 const path = require('node:path');
 const github = require('./github');
+const jira = require('./jira');
 
 const IS_WIN = process.platform === 'win32';
 const IS_MAC = process.platform === 'darwin';
@@ -494,7 +495,10 @@ function integrationsStatus() {
       : { connected: false },
     clientId: clientId(),
     deviceRunning: !!device,
-    jira: { available: false }, // planned
+    jira: state.integrations.jira && state.integrations.jira.token
+      ? { connected: true, site: state.integrations.jira.site, email: state.integrations.jira.email, name: state.integrations.jira.name }
+      : { connected: false },
+    jiraPrefs: jiraPrefs(),
   };
 }
 /** Check a token with GitHub and save the connection (encrypted unless it's git's own login). */
@@ -580,6 +584,129 @@ ipcMain.handle('int:github:repos', async (e, fresh) => {
   }
 });
 
+// ------------------------------------------------------------------ Jira (Cloud: email + API token)
+
+/*
+ * state.integrations.jira = {site, email, token (encrypted by the OS), accountId, name}
+ * state.jiraPrefs = {template, max, base, fetch, repoByProject: {CPQ: path}}: "Start work" settings
+ */
+function jiraPrefs() {
+  const p = state.jiraPrefs || {};
+  return {
+    template: typeof p.template === 'string' && p.template.trim() ? p.template : jira.DEFAULT_TEMPLATE,
+    max: Number.isInteger(p.max) && p.max >= 0 ? p.max : jira.DEFAULT_MAX,
+    base: typeof p.base === 'string' && p.base.trim() ? p.base : 'dev',
+    fetch: p.fetch !== false,
+    repoByProject: p.repoByProject && typeof p.repoByProject === 'object' ? p.repoByProject : {},
+  };
+}
+function jiraCreds() {
+  const j = state.integrations.jira;
+  if (!j || !j.token || !safeStorage.isEncryptionAvailable()) return null;
+  try { return { site: j.site, email: j.email, token: safeStorage.decryptString(Buffer.from(j.token, 'base64')) }; } catch { return null; }
+}
+let issueCache = null; // {at, list}
+
+ipcMain.handle('int:jira:connect', async (e, { site, email, token } = {}) => {
+  if (!homeOf(e)) return null;
+  try {
+    site = jira.normalizeSite(site);
+    email = typeof email === 'string' ? email.trim() : '';
+    token = typeof token === 'string' ? token.trim() : '';
+    if (!/^\S+@\S+\.\S+$/.test(email)) throw new Error('Enter the email of your Atlassian account.');
+    if (!/^\S{16,400}$/.test(token)) throw new Error("That doesn't look like an Atlassian API token.");
+    const me = await jira.whoami({ site, email, token });
+    if (!safeStorage.isEncryptionAvailable()) throw new Error("Windows can't encrypt the token here, so it won't be saved.");
+    state.integrations.jira = { site, email, token: safeStorage.encryptString(token).toString('base64'), accountId: me.accountId, name: me.name };
+    issueCache = null;
+    saveState();
+    return { ok: true, status: integrationsStatus() };
+  } catch (err) { return { ok: false, error: err.message }; }
+});
+ipcMain.handle('int:jira:disconnect', e => {
+  if (!homeOf(e)) return null;
+  delete state.integrations.jira;
+  issueCache = null;
+  saveState();
+  return integrationsStatus();
+});
+ipcMain.handle('int:jira:prefs', (e, p = {}) => {
+  if (!homeOf(e)) return null;
+  const cur = jiraPrefs();
+  if (typeof p.template === 'string') {
+    if (!/\{key\}/.test(p.template)) return { ok: false, error: 'The branch name template needs {key}.' };
+    cur.template = p.template.trim().slice(0, 200);
+  }
+  if (p.max !== undefined) cur.max = Math.max(0, Math.min(250, parseInt(p.max, 10) || 0));
+  if (typeof p.base === 'string' && p.base.trim()) cur.base = p.base.trim().slice(0, 200);
+  if (typeof p.fetch === 'boolean') cur.fetch = p.fetch;
+  state.jiraPrefs = cur;
+  saveState();
+  return { ok: true, status: integrationsStatus() };
+});
+ipcMain.handle('jira:issues', async (e, fresh) => {
+  if (!homeOf(e)) return null;
+  const creds = jiraCreds();
+  if (!creds) return { ok: false, notConnected: true };
+  if (!fresh && issueCache && Date.now() - issueCache.at < 60000) return { ok: true, issues: issueCache.list, site: creds.site };
+  try {
+    const list = await jira.myIssues(creds);
+    issueCache = { at: Date.now(), list };
+    return { ok: true, issues: list, site: creds.site };
+  } catch (err) { return { ok: false, error: err.message }; }
+});
+/** Branch name for an issue (template preview in Integrations, suggestion in Start work). */
+ipcMain.handle('jira:branchName', (e, issue, template, max) => {
+  if (!homeOf(e) || !issue || typeof issue.key !== 'string') return null;
+  const p = jiraPrefs();
+  return jira.branchName(issue, typeof template === 'string' ? template : p.template, max !== undefined ? max : p.max);
+});
+/** What "Start work" suggests for an issue: repository (last used for its project), base, name. */
+ipcMain.handle('jira:startDefaults', (e, issue) => {
+  if (!homeOf(e) || !issue || typeof issue.key !== 'string') return null;
+  const p = jiraPrefs(), last = p.repoByProject[issue.project];
+  return {
+    repos: state.workspace.map(entry),
+    repo: last && inWorkspace(last) ? last : null,
+    base: p.base, fetch: p.fetch,
+    branch: jira.branchName(issue, p.template, p.max),
+  };
+});
+/** Create the issue's branch from the newest base in a Home repository, then open it. */
+ipcMain.handle('jira:start', (e, { repo, project, branch, base, fetch } = {}) => new Promise(resolve => {
+  const W = homeOf(e);
+  if (!W) return resolve(null);
+  if (!inWorkspace(repo)) return resolve({ ok: false, error: 'Choose a repository from Home.' });
+  branch = typeof branch === 'string' ? branch.trim() : '';
+  base = typeof base === 'string' ? base.trim() : '';
+  if (!branch || branch.startsWith('-')) return resolve({ ok: false, error: 'Enter a branch name.' });
+  if (!base || base.startsWith('-')) return resolve({ ok: false, error: 'Enter the branch to start from.' });
+  const where = locate(repo);
+  let child;
+  try { child = spawnPy(where, ['--start-branch', where.path, branch, base, ...(fetch ? ['--fetch'] : [])]); }
+  catch (err) { return resolve({ ok: false, error: err.message }); }
+  let out = '', err = '';
+  const timer = setTimeout(() => { child.kill(); resolve({ ok: false, error: 'Timed out creating the branch.' }); }, 330000);
+  child.stdout.on('data', d => { out += decode(d); });
+  child.stderr.on('data', d => { err += decode(d); });
+  child.on('error', er => { clearTimeout(timer); resolve({ ok: false, error: spawnError(where, er) }); });
+  child.on('close', () => {
+    clearTimeout(timer);
+    let res;
+    try { res = JSON.parse(out.trim().split('\n').pop()); } catch { res = { ok: false, error: err.trim().split('\n').pop() || 'Could not create the branch.' }; }
+    if (res.ok) {
+      const p = jiraPrefs();
+      if (typeof project === 'string' && /^[A-Z][A-Z0-9_]*$/.test(project)) p.repoByProject[project] = state.workspace.find(x => samePath(x, repo));
+      p.base = base;
+      p.fetch = !!fetch;
+      state.jiraPrefs = p;
+      saveState();
+      showRepo(W, repo); // an already-open view notices the switch by itself (it polls the repo)
+    }
+    resolve(res);
+  });
+}));
+
 // ------------------------------------------------------------------ clone
 
 ipcMain.handle('clone:defaults', e => (homeOf(e) ? { parent: state.lastCloneParent || defaultOpenDir() } : null));
@@ -657,7 +784,7 @@ async function smokeRun(W) {
   const dlg = await W.win.webContents.executeJavaScript(`(async () => {
     const wait = ms => new Promise(r => setTimeout(r, ms));
     document.getElementById('intBtn').click(); await wait(500);
-    const ints = document.querySelectorAll('#dlg .icard').length;
+    const ints = document.querySelectorAll('#dlg .itab').length;
     document.querySelector('#dlg [data-close]').click();
     document.getElementById('cloneBtn').click(); await wait(500);
     const modes = document.querySelectorAll('#dlg .seg button').length, form = !!document.getElementById('clName');
@@ -665,6 +792,42 @@ async function smokeRun(W) {
     return { ints, modes, form, closed: document.getElementById('dlg').hidden };
   })()`);
   lines.push(`SMOKE DIALOGS integrations=${dlg.ints} cloneModes=${dlg.modes} cloneForm=${dlg.form} closed=${dlg.closed}`);
+  // Jira: settings card + branch preview; My issues and Start work with made-up issues (no network)
+  const wc = W.win.webContents, shot = async name => {
+    if (!process.env.GG_SMOKE_SHOT) return;
+    await sleep(300);
+    fs.writeFileSync(path.join(process.env.GG_SMOKE_SHOT, name), (await wc.capturePage()).toPNG());
+  };
+  const jr = await wc.executeJavaScript(`(async () => {
+    const wait = ms => new Promise(r => setTimeout(r, ms)), q = id => document.getElementById(id);
+    q('intBtn').click(); await wait(500);
+    document.querySelector('.itab[data-tab="jira"]').click(); await wait(500);
+    const card = !!q('jiTpl'); q('jiPrefs').open = true; await wait(300);
+    const preview = q('jiPrev').textContent;
+    closeDialog();
+    const now = Date.now();
+    ISS.connected = true;
+    ISS.list = [
+      { key: 'CPQ-101', summary: 'Show queue position on Cloud Market jobs', status: 'In Progress', statusCat: 'indeterminate', priority: 'High', type: 'Story', project: 'CPQ', updated: now - 3600e3, url: 'https://example.atlassian.net/browse/CPQ-101', parent: null },
+      { key: 'CPQ-571', summary: 'Display Cost Price and Sell Price on Quote Items', status: 'Code Review', statusCat: 'indeterminate', priority: 'Medium', type: 'Task', project: 'CPQ', updated: now - 86400e3, url: 'https://example.atlassian.net/browse/CPQ-571', parent: { key: 'CPQ-500', summary: 'Pricing' } },
+      { key: 'CPQ-612', summary: 'Quote PDF shows wrong currency symbol for CHF', status: 'To Do', statusCat: 'new', priority: 'Highest', type: 'Bug', project: 'CPQ', updated: now - 3 * 86400e3, url: 'https://example.atlassian.net/browse/CPQ-612', parent: null },
+    ];
+    renderIssues();
+    return { card, preview, shown: document.querySelectorAll('#ilist .issue').length, groups: document.querySelectorAll('#ilist .igroup').length };
+  })()`);
+  await shot('home-issues.png');
+  const sw = await wc.executeJavaScript(`(async () => {
+    document.querySelector('#ilist .issue').click(); await new Promise(r => setTimeout(r, 600));
+    return { branch: document.getElementById('swName') && document.getElementById('swName').value, repos: document.querySelectorAll('input[name=swRepo]').length };
+  })()`);
+  await shot('home-startwork.png');
+  await wc.executeJavaScript(`closeDialog(); openIntegrations(null, 'jira').then(() => { document.getElementById('jiPrefs').open = true; return true; })`);
+  await shot('home-integrations.png');
+  await wc.executeJavaScript(`closeDialog(); ISS.list = null; ISS.connected = null; loadIssues(); true`);
+  const jiraOk = jr.card && jr.preview === 'CPQ-571-Display-Cost-Price-and-Sell-Price-on-Quote-Items' && jr.shown === 3 && jr.groups === 2
+    && sw.branch === 'CPQ-101-Show-queue-position-on-Cloud-Market-jobs' && sw.repos === SMOKE.length;
+  if (!jiraOk) failed = true;
+  lines.push(`SMOKE JIRA ${jiraOk ? 'OK' : 'FAIL'} card=${jr.card} preview=${jr.preview} issues=${jr.shown} groups=${jr.groups} startBranch=${sw.branch} repos=${sw.repos}`);
   // GG_SMOKE_CLONE="url|parent|name;...": clone through the real Home API (progress + result)
   for (const spec of (process.env.GG_SMOKE_CLONE || '').split(';').filter(Boolean)) {
     const [url, parent, name] = spec.split('|');

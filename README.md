@@ -127,7 +127,8 @@ npm run shortcut     # adds "git-graph" to the Start menu (remove: scripts\insta
   Windows), so Home doesn't keep servers running.
 
 **Integrations and Clone**
-- **Integrations** (Home header) → **GitHub**, three ways to connect:
+- **Integrations** (Home header): one tab per integration (green dot = connected).
+- **GitHub** tab, three ways to connect:
   - **Sign in with GitHub** (device flow): git-graph shows a short code (and copies it), opens
     github.com/login/device, you enter it and authorize. Needs a one-time setup: create an
     OAuth App on GitHub (Settings → Developer settings → OAuth Apps; callback URL
@@ -142,7 +143,27 @@ npm run shortcut     # adds "git-graph" to the Start menu (remove: scripts\insta
     Metadata read).
   Sign-in and token logins are stored encrypted by Windows for your user (Electron
   `safeStorage`, DPAPI) in `state.json`; only the main process uses them; **Disconnect** deletes
-  them. **Jira** has its place there, not built yet.
+  them.
+- **Jira** tab (Jira Cloud): site (`acme`, `acme.atlassian.net` or any Jira URL), your Atlassian
+  email and an [API token](https://id.atlassian.com/manage-profile/security/api-tokens). It sees
+  what you see in Jira; no admin approval. The token is stored encrypted like GitHub's.
+  - **Start work: branch names**: template with `{key}` (required), `{Summary}` (summary as
+    written), `{summary}` (lowercase), `{type}`, `{project}`; max length (cut at a word, 0 = no
+    limit; default 60); the default branch to start from (default `dev`). Live example.
+    Default template `{key}-{Summary}` → `CPQ-571-Display-Cost-Price-and-Sell-Price-on-Quote-Items`.
+    Accents are dropped; spaces and characters git refuses become `-`.
+- **My issues** (right column on Home, once Jira is connected): open issues assigned to you
+  (`assignee = currentUser() AND statusCategory != Done`), grouped In progress / To do, newest
+  update first, with type, priority, status, parent. Filter box, ↻ reloads (otherwise cached a
+  minute). "⑂ cpq2" shows where the issue's branch is checked out. The key opens it in Jira.
+- **Start work** (click an issue): pick the Home repository (remembers the last one per Jira
+  project), the branch name (from the template, editable) and where to start from. **Fetch
+  first** (remembered) makes it start from the newest `origin/<base>`; the local branch is used
+  when there's no remote one. The new branch tracks nothing, so the first Push publishes it under
+  its own name. If the branch already exists it's just checked out. Uncommitted changes come
+  along when they don't conflict. Then the repository opens. Jira itself isn't changed (no
+  transition, no assignment). Runs `server.py --start-branch REPO NAME BASE [--fetch]` on the
+  repository's side.
 - **Clone…** (Home header): pick from your GitHub repositories (search, private/fork/archived
   tags, most recently pushed first) or paste any URL (https, ssh, `git@host:path`, or a local
   path). Choose the folder name and the folder to clone into (starts at the last one used),
@@ -172,6 +193,8 @@ npm run shortcut     # adds "git-graph" to the Start menu (remove: scripts\insta
   the Integrations and Clone dialogs and checks the commit drawer (opens on click, tree view lists
   the same files, Esc closes it); `GG_SMOKE_CLONE='url|parent|name;…'` additionally clones
   through the real Home API, and `GG_SMOKE_SHOT=<folder>` saves screenshots of the drawer.
+  `SMOKE JIRA` checks the Jira tab, the branch name preview, My issues and Start work with
+  made-up issues (nothing is sent to Jira and no branch is created).
 
 If `node_modules\electron\dist\electron.exe` is missing after `npm install`, run
 `node node_modules/electron/install.js` (the postinstall script does this).
@@ -218,13 +241,14 @@ web/sw.js          service worker for the browser install (not used in Electron)
 web/manifest.webmanifest, web/icon*.{svg,png}
 desktop/main.js    Electron main: windows, Home, repo views (one server each), status runs, menu
 desktop/preload.js window.gitGraph (all pages) and window.homeApi (Home only) bridges
-desktop/home.*     Home: repository cards, Fetch all, add / remove / reorder, Integrations, Clone
+desktop/home.*     Home: repository cards, My issues, Start work, Fetch all, add / remove / reorder, Integrations, Clone
 desktop/github.js  GitHub: device-flow sign-in, git's login, who am I, list repositories (main process only)
+desktop/jira.js    Jira Cloud: who am I, my open issues, branch names from a template (main process only)
 desktop/start.*    welcome / loading / error screen
 desktop/build/icon.ico
 desktop/scripts/install-shortcut.ps1
 scripts/make_icons.py   renders PNG + ICO icons (npm run icons)
-tests/             test_server.py (unittest), layout.test.js (node:test)
+tests/             test_server.py (unittest); layout, conflict, github, jira .test.js (node:test)
 ```
 
 ## API
@@ -281,7 +305,9 @@ POSTs need the header `X-Git-Graph: 1`, return `{ok, output}`, or `{error}` with
 ## Ideas
 
 - Packaged installer (electron-builder) so it doesn't need `npm install`
-- Jira on Home: issues assigned to you next to the repositories, branch from an issue
+- Jira in the repository view: the current branch's issue in the drawer, status dots on sidebar
+  branches, commit summary pre-filled with `CPQ-571: `
+- Jira transitions (e.g. to Code Review after Push)
 - Quick switch between repositories (Ctrl+P) without going through Home
 - Avatars (Gravatar or GitHub)
 - Stash entries in the graph

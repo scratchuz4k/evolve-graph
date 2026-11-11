@@ -1138,11 +1138,59 @@ def clone_cli(url, dest):
     emit(error=msg or f'git clone failed (exit code {p.returncode}).')
 
 
+def start_branch(path, name, base, fetch=False):
+    """Start work on a branch (Jira "Start work"): create `name` from the newest `base` and switch
+    to it. `base` is a branch name: origin/<base> is used when it exists (newest after a fetch),
+    else the local branch; "origin/x" works too. The new branch tracks nothing, so the first
+    Push publishes it under its own name. If `name` already exists it is only switched to.
+    Uncommitted changes come along when they don't conflict (git refuses otherwise).
+    Returns {ok, branch, base, existed[, fetchError]} or {ok: False, error}."""
+    global REPO
+    r = subprocess.run(['git', '-C', path, 'rev-parse', '--show-toplevel'],
+                       capture_output=True, text=True, stdin=subprocess.DEVNULL)
+    if r.returncode:
+        return {'ok': False, 'error': 'Not a git repository' if os.path.isdir(path) else 'Folder not found'}
+    REPO = r.stdout.strip()
+    res = {'ok': True, 'branch': name}
+    try:
+        if not name or name.startswith('-') or git('check-ref-format', '--branch', name, check=False).strip() != name:
+            raise ValueError(f'"{name}" is not a valid branch name.')
+        if repo_op():
+            raise GitError(f'A {repo_op()} is in progress in this repository. Finish or abort it first.')
+        if ref_hash(f'refs/heads/{name}'):
+            res.update(existed=True, base=None)
+            if current_branch() != name:
+                git_write('switch', name)
+            return res
+        if fetch and remotes():
+            try:
+                git_write('fetch', '--all', '--prune', network=True, timeout=300)
+            except GitError as e:
+                res['fetchError'] = str(e).strip().splitlines()[-1][:300]
+        rem = 'origin' if 'origin' in remotes() else (remotes() or [None])[0]
+        tries = [base] if base.startswith(tuple(f'{x}/' for x in remotes())) else []
+        tries += [f'{rem}/{base}'] if rem else []
+        start = next((t for t in tries if ref_hash(f'refs/remotes/{t}^{{commit}}')), None)
+        if not start and ref_hash(f'refs/heads/{base}^{{commit}}'):
+            start = base
+        if not start:
+            raise GitError(f'No branch "{base}" here' + (f' or on {rem}' if rem else '') + '.')
+        git_write('switch', '--no-track', '-c', name, start)
+        res.update(existed=False, base=start)
+        return res
+    except (GitError, ValueError) as e:
+        return {'ok': False, 'error': str(e)}
+
+
 def main(argv=None):
     global REPO, DEV, READ_ONLY
     argv = sys.argv if argv is None else argv
     if len(argv) == 4 and argv[1] == '--clone':
         return clone_cli(argv[2], argv[3])
+    if len(argv) >= 5 and argv[1] == '--start-branch':
+        # git-graph --start-branch REPO NAME BASE [--fetch]: print start_branch() as JSON and exit
+        print(json.dumps(start_branch(argv[2], argv[3], argv[4], '--fetch' in argv[5:])), flush=True)
+        return
     if len(argv) > 1 and argv[1] == '--status':
         # git-graph --status [--fetch] REPO...: print a JSON list of repo_status() and exit
         rest = argv[2:]
