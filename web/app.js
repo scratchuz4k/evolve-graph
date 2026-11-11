@@ -1,5 +1,6 @@
 import { layout } from './layout.js';
 import { parseConflicts, choose, buildResult } from './conflict.js';
+import { ciInit, ciWatch, ciDecorate } from './ci.js';
 
 const ROW = 28, LANE = 16, PAD = 14, PAGE = 1500;
 const DESKTOP = !!(window.gitGraph && window.gitGraph.desktop); // running inside the Electron shell
@@ -211,6 +212,7 @@ function render() {
   for (let i = s; i <= e; i++) html += rowHtml(i);
   if (S.hasMore) html += `<div class="row more" style="top:${N * ROW}px"><button class="btn" id="more">Load more commits</button></div>`;
   $('#rows').innerHTML = html;
+  ciDecorate('rows');
   let p = '';
   for (let i = Math.max(0, s - 1); i <= e; i++) for (const g of S.rows[i].segs) p += segSvg(i, g);
   for (let i = s; i <= e; i++) p += nodeSvg(i);
@@ -482,6 +484,7 @@ async function showDetail(h) {
   const a = document.activeElement, keep = a && (a.id === 'csum' || a.id === 'cdesc') ? [a.id, a.selectionStart, a.selectionEnd] : null;
   const scroll = same ? box.scrollTop : 0;
   box.innerHTML = d.wip ? wipHtml(d) : commitHtml(d);
+  ciDecorate('detail');
   box.scrollTop = scroll;
   if (keep) { const el = $('#' + keep[0]); el.focus(); el.setSelectionRange(keep[1], keep[2]); }
   updateCommitBox();
@@ -984,6 +987,7 @@ function renderSidebar() {
     + sec('remote', 'Remote', rem, Object.keys(byRem).map(k => `<div class="sb-sub">${esc(k)}</div>` + byRem[k].map(item).join('')).join(''))
     + sec('tags', 'Tags', tags, tags.map(item).join(''))
     + sec('stashes', 'Stashes', S.stashes, S.stashes.map(s => `<div class="sb-item stash${S.detail && S.detail.h === s.h ? ' on' : ''}" data-stash="${s.index}" title="${esc(s.msg)}\n${absd(s.t)}\nClick to view, double-click to apply, right-click for more"><span class="nm">${esc(s.msg.replace(/^(WIP on|On) [^:]*: /, ''))}</span><span class="ab">${rel(s.t)}</span></div>`).join(''));
+  ciDecorate('side');
   side.scrollTop = scroll;
   if (focused) { const i = $('#sbq'); i.focus(); i.setSelectionRange(i.value.length, i.value.length); }
 }
@@ -1045,6 +1049,7 @@ async function load(first) {
     renderHeader();
     renderSidebar();
     renderActions();
+    ciWatch(S.refs, S.commits); // GitHub checks for the newest commits and the branch tips
     if (DESKTOP && window.gitGraph.report) window.gitGraph.report({ branch: st.branch, op: st.op }); // tab bar
     if (first) {
       const hi = S.idx.get(st.dirty ? 'WIP' : st.head);
@@ -1397,4 +1402,5 @@ if (S.dw) setDrawerWidth(S.dw);
 if (S.sw) setSideWidth(S.sw);
 setDetailEmpty('Select a commit');
 applyDrawer();
+ciInit({ commitAt: i => S.commits[i], detail: () => S.detail });
 load(true);
