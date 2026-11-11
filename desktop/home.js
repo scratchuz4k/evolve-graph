@@ -177,44 +177,103 @@ $('dlg').addEventListener('click', e => { if (e.target.closest('[data-close]')) 
 
 // ------------------------------------------------------------------ integrations
 
+// IN: what the Integrations dialog shows. device = the sign-in code while waiting on GitHub.
+const IN = { then: null, error: '', device: null, setup: false };
+const METHOD = { device: 'GitHub sign-in', git: "git's login (Git Credential Manager)", token: 'personal access token' };
+
 async function openIntegrations(then) {
-  renderIntegrations(await api.integrations(), '', then);
+  Object.assign(IN, { then: then || null, error: '', setup: false });
+  renderIntegrations(await api.integrations());
 }
-function renderIntegrations(st, error, then) {
-  const g = st.github;
+async function connected(status) {
+  toast(`GitHub connected as @${status.github.login}`);
+  IN.device = null;
+  if (IN.then) { const t = IN.then; IN.then = null; closeDialog(); t(); } else renderIntegrations(status);
+}
+function renderIntegrations(st) {
+  const g = st.github, d = IN.device;
+  let gh;
+  if (g.connected) {
+    gh = `<div>Signed in as <b>${esc(g.name)}</b> <span class="mut">@${esc(g.login)}</span> · via ${METHOD[g.method] || g.method}.</div>`
+      + '<div class="help">Used to list your repositories in Clone and to clone private ones. '
+      + (g.method === 'git' ? "git-graph stores nothing: it asks git for the login when needed. Disconnect doesn't log git out."
+        : 'The token is stored encrypted by Windows for your user account. Disconnect deletes it'
+          + (g.method === 'device' ? '; to revoke it on GitHub too: Settings → Applications → Authorized OAuth Apps.' : '.'))
+      + '</div>';
+  } else if (d) {
+    gh = '<div class="device"><div>Enter this code on GitHub <span class="mut">(already copied)</span>:</div>'
+      + `<div class="ucode">${esc(d.userCode)}</div>`
+      + '<div class="irow"><span class="spin"></span><span class="mut" style="flex:1">Waiting for you to authorize git-graph on GitHub…</span>'
+      + '<button class="btn" id="ghReopen">Open GitHub again</button><button class="btn" id="ghCancel">Cancel</button></div>'
+      + '<div class="help">If your organization appears with <b>Request</b>, its private repositories show up once an owner approves the app.</div></div>';
+  } else {
+    gh = '<div class="irow"><button class="btn primary" id="ghSignIn">Sign in with GitHub</button><button class="btn" id="ghGit">Use git\'s GitHub login</button></div>'
+      + '<div class="help"><b>Sign in</b> opens github.com where you enter a short code (copied for you). '
+      + "<b>Git's login</b> uses the GitHub login your pushes already use (Git Credential Manager): no approval or setup needed.</div>"
+      + `<details id="ghSetup"${IN.setup ? ' open' : ''}><summary>Sign-in setup (once)${st.clientId ? ': configured' : ''}</summary><div class="help">`
+      + '<ol><li><a href="https://github.com/settings/applications/new" target="_blank">Create an OAuth App on GitHub</a> (or under your organization\'s settings → Developer settings → OAuth Apps, which also avoids the org approval).</li>'
+      + '<li>Name <b>git-graph</b>, Homepage URL and Authorization callback URL <b>http://localhost</b> (not used).</li>'
+      + '<li>Register it, tick <b>Enable Device Flow</b>, and save.</li><li>Paste its <b>Client ID</b> below. No client secret is needed.</li></ol></div>'
+      + `<div class="irow"><input id="ghCid" placeholder="Client ID (e.g. Ov23li…)" autocomplete="off" spellcheck="false" value="${esc(st.clientId || '')}"><button class="btn" id="ghCidSave">Save</button></div></details>`
+      + '<details><summary>Advanced: use a personal access token</summary>'
+      + '<div class="help">A <a href="https://github.com/settings/tokens/new?scopes=repo&description=git-graph" target="_blank">classic token with the <b>repo</b> scope</a> '
+      + 'or a <a href="https://github.com/settings/personal-access-tokens/new" target="_blank">fine-grained token</a> (Contents: Read, Metadata: Read). '
+      + 'For organizations with SSO, click <b>Configure SSO → Authorize</b> next to the token on GitHub. Stored encrypted by Windows.</div>'
+      + '<div class="irow"><input id="ghTok" type="password" placeholder="ghp_… or github_pat_…" autocomplete="off" spellcheck="false"><button class="btn" id="ghOn">Connect</button></div></details>'
+      + (st.encryption ? '' : '<div class="err">Windows encryption isn\'t available here: sign-in and tokens can\'t be saved (git\'s login still works).</div>');
+  }
   openDialog(`<div class="dhead"><h3>Integrations</h3><button class="dx" data-close title="Close">×</button></div><div class="dbody">`
-    + `<div class="icard"><div class="ihead"><b>GitHub</b><span class="badge${g.connected ? ' on' : ''}">${g.connected ? 'Connected' : 'Not connected'}</span><span class="sp"></span>`
+    + `<div class="icard"><div class="ihead"><b>GitHub</b><span class="badge${g.connected ? ' on' : ''}">${g.connected ? 'Connected' : d ? 'Signing in…' : 'Not connected'}</span><span class="sp"></span>`
     + (g.connected ? '<button class="btn" id="ghOff">Disconnect</button>' : '') + '</div>'
-    + (g.connected
-      ? `<div>Signed in as <b>${esc(g.name)}</b> <span class="mut">@${esc(g.login)}</span>. Used to list your repositories in Clone and to clone private ones.</div>`
-      : '<div class="help">Paste a personal access token: a <a href="https://github.com/settings/tokens/new?scopes=repo&description=git-graph" target="_blank">classic token with the <b>repo</b> scope</a>, '
-        + 'or a <a href="https://github.com/settings/personal-access-tokens/new" target="_blank">fine-grained token</a> with Contents: Read and Metadata: Read. '
-        + 'For organization repositories that use SSO, click <b>Configure SSO → Authorize</b> next to the token on GitHub.</div>'
-        + '<div class="irow"><input id="ghTok" type="password" placeholder="ghp_… or github_pat_…" autocomplete="off" spellcheck="false"><button class="btn primary" id="ghOn">Connect</button></div>'
-        + (st.encryption ? '' : '<div class="err">Windows encryption isn\'t available here, so a token can\'t be saved.</div>')
-        + `<div class="err" id="ghErr">${esc(error)}</div>`)
-    + '<div class="help">The token is stored encrypted by Windows for your user account and is only used by git-graph itself; it is never shown again.</div></div>'
+    + gh + `<div class="err">${esc(IN.error)}</div></div>`
     + '<div class="icard off"><div class="ihead"><b>Jira</b><span class="badge">Coming later</span></div><div class="help">Your assigned issues on Home, and branches named after an issue.</div></div>'
     + '</div>');
-  const tok = $('ghTok');
-  if (tok) {
-    tok.focus();
-    const connect = async () => {
-      const b = $('ghOn');
-      b.disabled = true;
-      b.textContent = 'Checking…';
-      const r = await api.githubConnect(tok.value);
-      tok.value = '';
-      if (!r || !r.ok) return renderIntegrations(await api.integrations(), (r && r.error) || 'Could not connect.', then);
-      toast(`GitHub connected as @${r.status.github.login}`);
-      if (then) { closeDialog(); then(); } else renderIntegrations(r.status, '', then);
-    };
-    $('ghOn').addEventListener('click', connect);
-    tok.addEventListener('keydown', e => { if (e.key === 'Enter') connect(); });
-  }
-  const off = $('ghOff');
-  if (off) off.addEventListener('click', async () => { renderIntegrations(await api.githubDisconnect(), '', then); toast('GitHub disconnected; the token was deleted'); });
+  IN.error = '';
+  const on = (id, fn) => { const el = $(id); if (el) el.addEventListener('click', fn); };
+  const busy = (id, text) => { const b = $(id); if (b) { b.disabled = true; b.textContent = text; } };
+  on('ghSignIn', async () => {
+    busy('ghSignIn', 'Starting…');
+    const r = await api.githubDeviceStart();
+    if (r && r.ok) IN.device = r;
+    else if (r && r.needClientId) { IN.setup = true; IN.error = 'Sign-in needs a one-time setup first: create the OAuth App and paste its Client ID below.'; }
+    else IN.error = (r && r.error) || 'Could not start the sign-in.';
+    renderIntegrations(await api.integrations());
+    if (IN.setup && $('ghCid')) $('ghCid').focus();
+  });
+  on('ghGit', async () => {
+    busy('ghGit', 'Asking git…');
+    const r = await api.githubUseGit();
+    if (r && r.ok) return connected(r.status);
+    IN.error = (r && r.error) || "Could not use git's login.";
+    renderIntegrations(await api.integrations());
+  });
+  on('ghCidSave', async () => {
+    const r = await api.githubSetClientId($('ghCid').value);
+    IN.setup = !(r && r.ok);
+    IN.error = r && r.ok ? '' : (r && r.error) || 'Could not save.';
+    renderIntegrations(r && r.ok ? r.status : await api.integrations());
+    if (r && r.ok) toast('Saved. Now click Sign in with GitHub.');
+  });
+  on('ghOn', async () => {
+    busy('ghOn', 'Checking…');
+    const r = await api.githubConnect($('ghTok').value);
+    if (r && r.ok) return connected(r.status);
+    IN.error = (r && r.error) || 'Could not connect.';
+    renderIntegrations(await api.integrations());
+  });
+  if ($('ghTok')) $('ghTok').addEventListener('keydown', e => { if (e.key === 'Enter') $('ghOn').click(); });
+  if ($('ghCid')) $('ghCid').addEventListener('keydown', e => { if (e.key === 'Enter') $('ghCidSave').click(); });
+  on('ghReopen', () => window.open(d.verificationUri, '_blank'));
+  on('ghCancel', async () => { await api.githubDeviceCancel(); IN.device = null; renderIntegrations(await api.integrations()); });
+  on('ghOff', async () => { renderIntegrations(await api.githubDisconnect()); toast('GitHub disconnected'); });
 }
+api.onGithubDeviceDone(async r => {
+  IN.device = null;
+  if (r.ok) return connected(r.status);
+  IN.error = r.error;
+  if (!$('dlg').hidden) renderIntegrations(await api.integrations());
+  else toast('GitHub sign-in: ' + r.error);
+});
 
 // ------------------------------------------------------------------ clone
 

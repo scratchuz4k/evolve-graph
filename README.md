@@ -111,12 +111,22 @@ npm run shortcut     # adds "git-graph" to the Start menu (remove: scripts\insta
   Windows), so Home doesn't keep servers running.
 
 **Integrations and Clone**
-- **Integrations** (Home header): **GitHub** — paste a personal access token (classic with the
-  `repo` scope, or fine-grained with Contents: Read + Metadata: Read). It's checked against
-  GitHub, then stored encrypted by Windows for your user (Electron `safeStorage`, DPAPI) in
-  `state.json`, and only the main process ever uses it; **Disconnect** deletes it. Organization
-  repositories behind SSO need the token authorized for that organization on GitHub.
-  **Jira** has its place there, not built yet.
+- **Integrations** (Home header) → **GitHub**, three ways to connect:
+  - **Sign in with GitHub** (device flow): git-graph shows a short code (and copies it), opens
+    github.com/login/device, you enter it and authorize. Needs a one-time setup: create an
+    OAuth App on GitHub (Settings → Developer settings → OAuth Apps; callback URL
+    `http://localhost`, tick **Enable Device Flow**) and paste its **Client ID** (not a secret;
+    or set `GG_GITHUB_CLIENT_ID`). If an organization restricts third-party apps, its private
+    repos appear once an owner approves the app; creating the app under the organization avoids
+    that.
+  - **Use git's GitHub login**: asks Git Credential Manager (`git credential fill`, no prompt)
+    for the login your pushes already use. Nothing is stored by git-graph and no approval or
+    setup is needed; Disconnect doesn't log git out.
+  - **Advanced: personal access token** (classic with `repo`, or fine-grained with Contents +
+    Metadata read).
+  Sign-in and token logins are stored encrypted by Windows for your user (Electron
+  `safeStorage`, DPAPI) in `state.json`; only the main process uses them; **Disconnect** deletes
+  them. **Jira** has its place there, not built yet.
 - **Clone…** (Home header): pick from your GitHub repositories (search, private/fork/archived
   tags, most recently pushed first) or paste any URL (https, ssh, `git@host:path`, or a local
   path). Choose the folder name and the folder to clone into (starts at the last one used),
@@ -174,7 +184,7 @@ installed window still needs the server running; the Electron app doesn't.
 npm test             # both suites
 npm run test:py      # API tests against throwaway repos, in WSL
 npm run test:py:win  # the same tests with Windows Python + Git for Windows
-npm run test:js      # graph layout + conflict parser tests (node:test)
+npm run test:js      # graph layout, conflict parser, GitHub sign-in (faked network) tests
 ```
 
 ## Layout
@@ -192,7 +202,7 @@ web/manifest.webmanifest, web/icon*.{svg,png}
 desktop/main.js    Electron main: windows, Home, repo views (one server each), status runs, menu
 desktop/preload.js window.gitGraph (all pages) and window.homeApi (Home only) bridges
 desktop/home.*     Home: repository cards, Fetch all, add / remove / reorder, Integrations, Clone
-desktop/github.js  GitHub API (who am I, list repositories); main process only
+desktop/github.js  GitHub: device-flow sign-in, git's login, who am I, list repositories (main process only)
 desktop/start.*    welcome / loading / error screen
 desktop/build/icon.ico
 desktop/scripts/install-shortcut.ps1

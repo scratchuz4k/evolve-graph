@@ -27,6 +27,11 @@ contextBridge.exposeInMainWorld('homeApi', {
   // integrations: the GitHub token goes in once (connect) and never comes back out
   integrations: () => ipcRenderer.invoke('int:status'),
   githubConnect: token => ipcRenderer.invoke('int:github:connect', token),
+  githubUseGit: () => ipcRenderer.invoke('int:github:useGit'),
+  githubSetClientId: id => ipcRenderer.invoke('int:github:setClientId', id),
+  githubDeviceStart: () => ipcRenderer.invoke('int:github:deviceStart'),
+  githubDeviceCancel: () => ipcRenderer.invoke('int:github:deviceCancel'),
+  onGithubDeviceDone: cb => ipcRenderer.on('int:github:deviceDone', (_, r) => cb(r)),
   githubDisconnect: () => ipcRenderer.invoke('int:github:disconnect'),
   githubRepos: fresh => ipcRenderer.invoke('int:github:repos', !!fresh),
   // clone

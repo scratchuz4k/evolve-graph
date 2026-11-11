@@ -109,6 +109,12 @@
   .dest { display: flex; gap: 8px; align-items: center }
   .dest code { flex: 1; min-width: 0; padding: 5px 9px; border: 1px solid var(--line); border-radius: 6px; background: var(--bg); font: 12px ui-monospace, Consolas, monospace; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; direction: rtl; text-align: left }
   .progress { font: 12px ui-monospace, Consolas, monospace; color: var(--mut); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-height: 16px }
+  .device { display: flex; flex-direction: column; gap: 8px }
+  .ucode { font: 600 26px/1.2 ui-monospace, "Cascadia Code", Consolas, monospace; letter-spacing: .12em; padding: 8px 14px; border: 1px dashed var(--acc); border-radius: 8px; align-self: flex-start; user-select: all }
+  details summary { cursor: pointer; color: var(--mut); font-size: 12px; user-select: none }
+  details[open] summary { margin-bottom: 6px }
+  details .help ol { margin: 4px 0 8px; padding-left: 18px }
+  .irow .spin { align-self: center }
   label.chk { display: inline-flex; align-items: center; gap: 6px; font-size: 12px; color: var(--mut) }
   label.chk input { width: auto }
   #toast { position: fixed; bottom: 16px; left: 50%; transform: translateX(-50%); background: var(--panel); border: 1px solid var(--line); padding: 8px 14px; border-radius: 6px; display: none; z-index: 9 }

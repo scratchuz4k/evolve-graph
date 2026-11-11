@@ -11,7 +11,7 @@
  * Home's status cards come from one-shot `server.py --status` runs, so Home needs no servers.
  * Servers run with --exit-with-stdin: closing a view closes the server's stdin and it exits.
  */
-const { app, BrowserWindow, WebContentsView, dialog, ipcMain, Menu, safeStorage, session, shell } = require('electron');
+const { app, BrowserWindow, WebContentsView, clipboard, dialog, ipcMain, Menu, safeStorage, session, shell } = require('electron');
 const { spawn } = require('node:child_process');
 const fs = require('node:fs');
 const path = require('node:path');
@@ -465,53 +465,119 @@ ipcMain.handle('home:move', (e, p, to) => {
 
 // ------------------------------------------------------------------ integrations (GitHub now, Jira later)
 
-// Tokens are stored encrypted with the OS (DPAPI on Windows) and only ever used here, in main.
-function githubToken() {
+/*
+ * GitHub connection, one of three methods (state.integrations.github.method):
+ *   'device' - "Sign in with GitHub" (device flow, your own OAuth App's client ID)
+ *   'git'    - git's own login, read from Git Credential Manager when needed (nothing stored)
+ *   'token'  - a pasted personal access token
+ * Stored tokens are encrypted by the OS (DPAPI on Windows) and only ever used here, in main.
+ */
+let gitTokenCache = null;
+const clientId = () => process.env.GG_GITHUB_CLIENT_ID || state.integrations.githubClientId || null;
+
+async function githubToken() {
   const g = state.integrations.github;
-  if (!g || !g.token || !safeStorage.isEncryptionAvailable()) return null;
+  if (!g) return null;
+  if (g.method === 'git') {
+    if (!gitTokenCache) gitTokenCache = await github.gitCredentialToken();
+    return gitTokenCache;
+  }
+  if (!g.token || !safeStorage.isEncryptionAvailable()) return null;
   try { return safeStorage.decryptString(Buffer.from(g.token, 'base64')); } catch { return null; }
 }
 function integrationsStatus() {
   const g = state.integrations.github;
   return {
     encryption: safeStorage.isEncryptionAvailable(),
-    github: g && g.token ? { connected: true, login: g.login, name: g.name } : { connected: false },
+    github: g && (g.token || g.method === 'git')
+      ? { connected: true, login: g.login, name: g.name, method: g.method || 'token' }
+      : { connected: false },
+    clientId: clientId(),
+    deviceRunning: !!device,
     jira: { available: false }, // planned
   };
 }
+/** Check a token with GitHub and save the connection (encrypted unless it's git's own login). */
+async function saveGithub(method, token) {
+  const me = await github.whoami(token);
+  if (method === 'git') {
+    state.integrations.github = { method, login: me.login, name: me.name };
+    gitTokenCache = token;
+  } else {
+    if (!safeStorage.isEncryptionAvailable()) throw new Error("Windows can't encrypt the token here, so it won't be saved.");
+    state.integrations.github = { method, token: safeStorage.encryptString(token).toString('base64'), login: me.login, name: me.name };
+  }
+  repoCache = null;
+  saveState();
+  return integrationsStatus();
+}
 let repoCache = null; // {at, list}
+let device = null;    // the device-flow sign-in in progress: {signal}
 
 ipcMain.handle('int:status', e => (homeOf(e) ? integrationsStatus() : null));
-ipcMain.handle('int:github:connect', async (e, token) => {
+ipcMain.handle('int:github:connect', async (e, token) => { // personal access token
   if (!homeOf(e)) return null;
   token = typeof token === 'string' ? token.trim() : '';
   if (!/^[\w-]{20,255}$/.test(token)) return { ok: false, error: "That doesn't look like a GitHub token." };
-  if (!safeStorage.isEncryptionAvailable()) return { ok: false, error: "Windows can't encrypt the token here, so it won't be saved." };
-  try {
-    const me = await github.whoami(token);
-    state.integrations.github = { token: safeStorage.encryptString(token).toString('base64'), login: me.login, name: me.name };
-    repoCache = null;
-    saveState();
-    return { ok: true, status: integrationsStatus() };
-  } catch (err) { return { ok: false, error: err.message }; }
+  try { return { ok: true, status: await saveGithub('token', token) }; } catch (err) { return { ok: false, error: err.message }; }
+});
+ipcMain.handle('int:github:useGit', async e => { // git's login from Git Credential Manager
+  if (!homeOf(e)) return null;
+  try { return { ok: true, status: await saveGithub('git', await github.gitCredentialToken()) }; } catch (err) { return { ok: false, error: err.message }; }
+});
+ipcMain.handle('int:github:setClientId', (e, id) => {
+  if (!homeOf(e)) return null;
+  id = typeof id === 'string' ? id.trim() : '';
+  if (!/^[\w.]{16,40}$/.test(id)) return { ok: false, error: "That doesn't look like an OAuth App Client ID." };
+  state.integrations.githubClientId = id;
+  saveState();
+  return { ok: true, status: integrationsStatus() };
+});
+// "Sign in with GitHub": get a code, copy it, open github.com/login/device, poll in the background
+ipcMain.handle('int:github:deviceStart', async e => {
+  const W = homeOf(e);
+  if (!W) return null;
+  const id = clientId();
+  if (!id) return { ok: false, needClientId: true };
+  if (device) device.signal.cancelled = true;
+  let start;
+  try { start = await github.deviceStart(id); } catch (err) { return { ok: false, error: err.message }; }
+  const me = device = { signal: {} };
+  clipboard.writeText(start.userCode);
+  shell.openExternal(start.verificationUri);
+  github.devicePoll(id, start, { signal: me.signal })
+    .then(token => saveGithub('device', token))
+    .then(status => ({ ok: true, status }), err => ({ ok: false, error: err.message }))
+    .then(res => {
+      if (device === me) device = null;
+      if (!me.signal.cancelled && !W.win.isDestroyed()) W.win.webContents.send('int:github:deviceDone', res);
+    });
+  return { ok: true, userCode: start.userCode, verificationUri: start.verificationUri, expiresIn: start.expiresIn };
+});
+ipcMain.handle('int:github:deviceCancel', e => {
+  if (homeOf(e) && device) { device.signal.cancelled = true; device = null; }
 });
 ipcMain.handle('int:github:disconnect', e => {
   if (!homeOf(e)) return null;
   delete state.integrations.github;
+  gitTokenCache = null;
   repoCache = null;
   saveState();
   return integrationsStatus();
 });
 ipcMain.handle('int:github:repos', async (e, fresh) => {
   if (!homeOf(e)) return null;
-  const token = githubToken();
-  if (!token) return { ok: false, error: 'GitHub is not connected.' };
   if (!fresh && repoCache && Date.now() - repoCache.at < 120000) return { ok: true, repos: repoCache.list };
   try {
+    const token = await githubToken();
+    if (!token) return { ok: false, error: 'GitHub is not connected.' };
     const list = await github.listRepos(token);
     repoCache = { at: Date.now(), list };
     return { ok: true, repos: list };
-  } catch (err) { return { ok: false, error: err.message }; }
+  } catch (err) {
+    gitTokenCache = null; // git's login may have been renewed: read it again next time
+    return { ok: false, error: err.message };
+  }
 });
 
 // ------------------------------------------------------------------ clone
@@ -526,7 +592,15 @@ ipcMain.handle('clone:pickParent', async (e, start) => {
   return r.canceled ? null : r.filePaths[0] || null;
 });
 /** Clone `url` into parent/name with the git on the parent folder's side; progress goes to Home. */
-ipcMain.handle('clone:run', (e, { url, parent, name } = {}) => new Promise(resolve => {
+ipcMain.handle('clone:run', async (e, opts = {}) => {
+  // the token goes through stdin, never the command line; only for GitHub https URLs
+  const url = typeof opts.url === 'string' ? opts.url.trim() : '';
+  let token = null;
+  if (url.startsWith('https://github.com/')) { try { token = await githubToken(); } catch { /* clone without it */ } }
+  return cloneRun(e, opts, token);
+});
+function cloneRun(e, { url, parent, name } = {}, token) {
+  return new Promise(resolve => {
   const W = homeOf(e);
   if (!W) return resolve(null);
   if (typeof url !== 'string' || !url.trim() || url.trim().startsWith('-')) return resolve({ ok: false, error: 'Enter a repository URL.' });
@@ -536,8 +610,6 @@ ipcMain.handle('clone:run', (e, { url, parent, name } = {}) => new Promise(resol
   const dest = path.join(parent, name), where = locate(dest);
   let child;
   try { child = spawnPy(where, ['--clone', url, where.path]); } catch (err) { return resolve({ ok: false, error: err.message }); }
-  // the token goes through stdin, never the command line; only for GitHub https URLs
-  const token = url.startsWith('https://github.com/') ? githubToken() : null;
   child.stdin.end((token || '') + '\n');
   let buf = '', result = null, err = '';
   child.stdout.on('data', d => {
@@ -562,7 +634,8 @@ ipcMain.handle('clone:run', (e, { url, parent, name } = {}) => new Promise(resol
     addToWorkspace(dest);
     resolve({ ok: true, path: dest });
   });
-}));
+  });
+}
 
 // ------------------------------------------------------------------ smoke test
 
