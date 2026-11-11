@@ -159,8 +159,9 @@ npm run shortcut     # adds "git-graph" to the Start menu (remove: scripts\insta
   (`assignee = currentUser() AND statusCategory != Done`), grouped In progress / To do, newest
   update first, with type, priority, status, parent. Filter box, ↻ reloads (otherwise cached a
   minute). "⑂ cpq2" shows where the issue's branch is checked out. The key opens it in Jira.
-- **Jira view**: the backlog of a board (picker; remembered, first time the scrum board of the
-  project your issues are in). Active sprints (open), future sprints (folded; click a header to
+- **Jira view**: a project's **Backlog** (picker by project name, shown when there's more than
+  one; remembered; first time the project your issues are in). Under the hood a backlog belongs
+  to a Jira board; its name only shows when a project has several. Active sprints (open), future sprints (folded; click a header to
   open), then the **Backlog**: dates, goal, a done / in progress bar per sprint, and a table of
   tickets (type, key, summary, status, priority, assignee, branch; click a header to sort).
   **Only my issues** and a filter (key, summary, status, assignee). Kanban boards show just their
