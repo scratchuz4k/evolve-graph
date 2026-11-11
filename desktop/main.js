@@ -1147,7 +1147,7 @@ async function smokeRun(W) {
   }  // the Integrations and Clone dialogs open and close without errors
   const dlg = await W.win.webContents.executeJavaScript(`(async () => {
     const wait = ms => new Promise(r => setTimeout(r, ms));
-    document.getElementById('intBtn').click(); await wait(500);
+    document.getElementById('intSide').click(); await wait(500);
     const ints = document.querySelectorAll('#dlg .itab').length;
     // the drawer's resize edge: drag to 600px, then reset
     const grip = document.querySelector('#dlg .dgrip'), box = document.querySelector('#dlg .dbox');
@@ -1169,7 +1169,7 @@ async function smokeRun(W) {
   };
   const jr = await wc.executeJavaScript(`(async () => {
     const wait = ms => new Promise(r => setTimeout(r, ms)), q = id => document.getElementById(id);
-    q('intBtn').click(); await wait(500);
+    q('intSide').click(); await wait(500);
     document.querySelector('.itab[data-tab="jira"]').click(); await wait(500);
     const card = !!q('jiTpl'); q('jiPrefs').open = true; await wait(300);
     const preview = q('jiPrev').textContent;

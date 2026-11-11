@@ -137,9 +137,9 @@ npm run shortcut     # adds "evolve-graph" to the Start menu (remove: scripts\in
 - Left: the views. **Home** (your repositories and, with Jira connected, My issues), then one per
   integration: **Jira** (a board's sprints and backlog) and **GitHub** (your GitHub repositories). The last one shown is remembered; **/** filters
   the view you're on.
-- The **Home** view: one card per repository with its branch, ↓ behind / ↑ ahead,
-  uncommitted changes, stashes, merge/rebase in progress and conflicts, the last commit and when
-  it was last fetched. Cards needing attention get a yellow (merge, conflicts) or red (can't
+- The **Home** view: a compact card per repository: its branch, ↓ behind / ↑ ahead, changed
+  files (or clean), stashes, merge/rebase in progress, conflicts, a failed fetch, and how long
+  ago the last commit was. Hover a card for its path, last commit and last fetch. Cards needing attention get a yellow (merge, conflicts) or red (can't
   read) border. `WSL` / `WIN` says where git runs for it.
 - Click a card to open the repository (middle-click: in a new window). The **⌂** button in the
   repository header or **Ctrl+H** goes back to Home.
@@ -168,7 +168,7 @@ npm run shortcut     # adds "evolve-graph" to the Start menu (remove: scripts\in
   for 10 minutes.
 
 **Integrations and Clone**
-- **Integrations** (Home header): one tab per integration (green dot = connected).
+- **Integrations** (**+** next to "Integrations" in Home's left menu): one tab per integration (green dot = connected).
 - **GitHub** tab, three ways to connect:
   - **Sign in with GitHub** (device flow): evolve-graph shows a short code (and copies it), opens
     github.com/login/device, you enter it and authorize. Needs a one-time setup: create an
@@ -200,7 +200,7 @@ npm run shortcut     # adds "evolve-graph" to the Start menu (remove: scripts\in
     transition from its status, or Jira's error).
 - **My issues** (Home view, under the repositories): open issues assigned to you
   (`assignee = currentUser() AND statusCategory != Done`), grouped In progress / To do, newest
-  update first, with type, priority, status, parent. Filter box, ↻ reloads (otherwise cached a
+  update first, one line each: type, key, summary with its parent after it, status, priority. Filter box, ↻ reloads (otherwise cached a
   minute). "⑂ cpq2" shows where the issue's branch is checked out. The key opens it in Jira.
 - **Jira view**: a project's **Backlog** (picker by project name, shown when there's more than
   one; remembered; first time the project your issues are in). Under the hood a backlog belongs

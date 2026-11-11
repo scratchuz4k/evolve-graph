@@ -40,32 +40,31 @@ async function refresh() {
 function cardHtml(r) {
   const s = status.get(r.path), wait = !s;
   const cls = ['card', wait ? 'loading' : '', s && !s.ok ? 'bad' : '', s && s.ok && (s.op || s.conflicts) ? 'attn' : ''].filter(Boolean).join(' ');
+  // the details that don't need a line of their own go in the tooltip
+  const tip = [r.path, s && s.ok && s.last ? `Last commit: ${s.last.subject} · ${s.last.author} · ${rel(s.last.t)}` : '',
+    s && s.ok ? `Fetched ${rel(s.lastFetch)}` : '', 'Click to open · middle-click: new window'].filter(Boolean).join('\n');
   let body;
   if (wait) {
-    body = '<div class="skel" style="width:55%"></div><div class="skel" style="width:75%"></div><div class="skel" style="width:40%"></div>';
+    body = '<div class="skel" style="width:60%"></div><div class="skel" style="width:35%"></div>';
   } else if (!s.ok) {
-    body = `<div class="row bad">⚠ ${esc(s.error)}</div><div class="last">Remove it from Home with ⋯, or fix the path.</div>`;
+    body = `<div class="row bad" title="${esc(s.error)}">⚠ ${esc(s.error)}</div>`;
   } else {
-    const track = s.gone ? '<span class="chip warn" title="The upstream branch was deleted on the remote">upstream deleted</span>'
-      : !s.upstream && s.branch ? '<span class="chip mut">no upstream</span>'
-        : (s.behind ? `<span class="chip warn" title="${s.behind} commits to pull">↓${s.behind}</span>` : '')
-          + (s.ahead ? `<span class="chip ok" title="${s.ahead} commits to push">↑${s.ahead}</span>` : '')
-          + (!s.behind && !s.ahead ? '<span class="chip mut">up to date</span>' : '');
-    const work = (s.op ? `<span class="chip warn">⚠ ${esc(s.op)} in progress</span>` : '')
-      + (s.conflicts ? `<span class="chip bad">${s.conflicts} conflict${s.conflicts == 1 ? '' : 's'}</span>` : '')
-      + (s.dirty ? `<span class="chip">✎ ${s.dirty} changed file${s.dirty == 1 ? '' : 's'}</span>` : '<span class="chip ok">✓ clean</span>')
-      + (s.stashes ? `<span class="chip mut">${s.stashes} stash${s.stashes == 1 ? '' : 'es'}</span>` : '');
     const branch = s.branch || (s.head ? 'detached @ ' + s.head.slice(0, 7) : 'no commits');
+    const track = s.gone ? '<span class="chip warn" title="The upstream branch was deleted on the remote">upstream deleted</span>'
+      : !s.upstream && s.branch ? '<span class="chip mut" title="Not pushed anywhere yet">no upstream</span>'
+        : (s.behind ? `<span class="chip warn" title="${s.behind} commits to pull">↓${s.behind}</span>` : '')
+          + (s.ahead ? `<span class="chip ok" title="${s.ahead} commits to push">↑${s.ahead}</span>` : '');
+    const work = (s.op ? `<span class="chip warn">⚠ ${esc(s.op)}</span>` : '')
+      + (s.conflicts ? `<span class="chip bad">${s.conflicts} conflict${s.conflicts == 1 ? '' : 's'}</span>` : '')
+      + (s.dirty ? `<span class="chip" title="${s.dirty} changed file${s.dirty == 1 ? '' : 's'}">✎ ${s.dirty} changed</span>` : '<span class="chip ok" title="No changes">✓ clean</span>')
+      + (s.stashes ? `<span class="chip mut" title="${s.stashes} stash${s.stashes == 1 ? '' : 'es'}">⧉ ${s.stashes}</span>` : '')
+      + (s.fetchError ? `<span class="chip bad" title="${esc(s.fetchError)}">fetch failed</span>` : '');
     body = `<div class="row"><span class="branch" title="${esc(branch)}">⑂ ${esc(branch)}</span>${track}</div>`
-      + `<div class="row">${work}</div>`
-      + (s.last ? `<div class="last" title="${esc(s.last.subject)} · ${esc(s.last.author)}">Last commit: <b>${esc(s.last.subject)}</b> · ${rel(s.last.t)}</div>` : '');
+      + `<div class="row">${work}${s.last ? `<span class="when">${rel(s.last.t)}</span>` : ''}</div>`;
   }
-  const foot = `<div class="foot">Fetched ${s && s.ok ? rel(s.lastFetch) : '—'}`
-    + (s && s.fetchError ? ` · <span class="bad" title="${esc(s.fetchError)}">fetch failed</span>` : '') + '</div>';
-  return `<div class="${cls}" tabindex="0" draggable="true" data-path="${esc(r.path)}" title="Click to open · middle-click: new window">`
+  return `<div class="${cls}" tabindex="0" draggable="true" data-path="${esc(r.path)}" title="${esc(tip)}">`
     + `<div class="top"><span class="name">${esc(r.title)}</span>${SIDE[r.side] ? `<span class="side" title="git runs ${r.side === 'wsl' ? 'in WSL' : 'on Windows'}">${SIDE[r.side]}</span>` : ''}`
-    + '<button class="more" data-more title="More">⋯</button></div>'
-    + `<div class="path" title="${esc(r.path)}"><bdi>${esc(r.path)}</bdi></div>${body}${foot}</div>`;
+    + `<button class="more" data-more title="More">⋯</button></div>${body}</div>`;
 }
 
 function render() {
@@ -489,8 +488,8 @@ function issueRow(i, board) {
   return `<tr class="issue${i.statusCat === 'done' ? ' done' : ''}" data-key="${esc(i.key)}" title="Click for details and its branch">`
     + `<td class="c-type">${typeIcon(i)}</td>`
     + `<td class="c-key"><a class="ikey" href="${esc(i.url)}" target="_blank" title="Open in Jira">${esc(i.key)}</a></td>`
-    + `<td class="c-sum isum"><div title="${esc(i.summary)}">${esc(i.summary)}</div>`
-    + (i.parent ? `<small title="${esc(i.parent.summary)}">in ${esc(i.parent.key)} · ${esc(i.parent.summary)}</small>` : '') + '</td>'
+    + `<td class="c-sum isum" title="${esc(i.summary)}${i.parent ? `\nin ${esc(i.parent.key)} · ${esc(i.parent.summary)}` : ''}"><div>`
+    + `<span class="ist-t">${esc(i.summary)}</span>${i.parent ? `<span class="ipar">${esc(i.parent.key)} · ${esc(i.parent.summary)}</span>` : ''}</div></td>`
     + `<td class="c-st"><span class="ist ${esc(i.statusCat)}" title="${esc(i.status)}">${esc(i.status)}</span></td>`
     + `<td class="c-pri" style="color:${pc}" title="Priority: ${esc(i.priority)}">${pg ? `<b>${pg}</b> ${esc(i.priority)}` : ''}</td>`
     + who
@@ -702,7 +701,7 @@ function renderGithub() {
   $('greload').disabled = GH.loading;
   $('greload').textContent = GH.loading ? 'Loading…' : '↻ Reload';
   $('glogin').textContent = GH.login ? '@' + GH.login : '';
-  $('nGithub').textContent = GH.connected === false ? 'connect' : GH.list ? GH.list.length : '';
+  $('nGithub').textContent = GH.connected === false ? 'connect' : '';
   if (GH.connected === false) {
     $('gcount').textContent = '';
     box.innerHTML = '<div class="icta"><b>GitHub</b><div>Connect GitHub to see your repositories here (yours, your organizations\') and clone any of them in a click.</div>'
@@ -1182,7 +1181,7 @@ $('dlg').addEventListener('click', async e => {
 $('dlg').addEventListener('dblclick', e => { if (CL && e.target.closest('.ritem[data-full]') && !$('clGo').disabled) runClone(); });
 
 $('cloneBtn').addEventListener('click', () => openClone());
-$('intBtn').addEventListener('click', () => openIntegrations());
+$('intSide').addEventListener('click', () => openIntegrations());
 $('filter').addEventListener('input', render);
 $('add').addEventListener('click', add);
 $('add2').addEventListener('click', add);

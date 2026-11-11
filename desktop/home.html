@@ -24,9 +24,6 @@
   ::-webkit-scrollbar-thumb { background-color: var(--sb); background-clip: padding-box; border: 2px solid transparent; border-radius: 10px; min-height: 36px }
   ::-webkit-scrollbar-thumb:hover { background-color: var(--sbh) }
   body { display: flex; flex-direction: column }
-  header { flex: none; display: flex; align-items: center; gap: 12px; height: 52px; padding: 0 20px; border-bottom: 1px solid var(--line); background: var(--panel) }
-  header h1 { margin: 0; font-size: 15px; font-weight: 600; display: flex; align-items: center; gap: 10px }
-  header .sp { flex: 1 }
   .mut { color: var(--mut) }
   .btn { display: inline-flex; align-items: center; gap: 6px; background: var(--btn); color: var(--fg); border: 1px solid var(--line); border-radius: 6px; padding: 5px 12px; font: inherit; cursor: pointer; white-space: nowrap }
   .btn:hover:not(:disabled) { border-color: var(--acc) }
@@ -44,8 +41,12 @@
   #views span { flex: 1; font-weight: 500 }
   #views small { font-size: 11px; color: var(--mut) }
   #views small.on { color: var(--add) }
-  .vsep { margin: 14px 10px 4px; font-size: 10.5px; text-transform: uppercase; letter-spacing: .06em; color: var(--mut); font-weight: 600 }
-  @media (max-width: 900px) { #views { width: 56px; padding: 14px 6px } #views span, #views small, .vsep { display: none } #views button { justify-content: center } }
+  .brand { margin: 0 0 12px; padding: 2px 10px; font-size: 15px; font-weight: 600; display: flex; align-items: center; gap: 10px; color: var(--fg) }
+  .brand img { flex: none }
+  .vsep { display: flex; align-items: center; margin: 14px 4px 4px 10px; font-size: 10.5px; text-transform: uppercase; letter-spacing: .06em; color: var(--mut); font-weight: 600 }
+  #views .vset { margin-left: auto; padding: 3px; border-radius: 5px }
+  #views .vset svg { width: 14px; height: 14px }
+  @media (max-width: 900px) { #views { width: 56px; padding: 14px 6px } #views span, #views small, .vsep { display: none } #views button { justify-content: center } .brand { justify-content: center; padding: 2px 0 } }
   .view { flex: 1; min-width: 0; display: flex; flex-direction: column }
   .view[hidden] { display: none }
   .vbar { flex: none; display: flex; align-items: center; gap: 10px; padding: 14px 20px 10px }
@@ -62,13 +63,12 @@
   .itype { width: 16px; height: 16px; border-radius: 3px; display: inline-flex; align-items: center; justify-content: center; color: #fff; font-size: 9.5px; font-weight: 800 }
   .isum { min-width: 0 }
   .isum div { overflow: hidden; text-overflow: ellipsis; white-space: nowrap }
-  .isum small { display: block; font-size: 11.5px; color: var(--mut); overflow: hidden; text-overflow: ellipsis; white-space: nowrap }
   /* tickets table (Jira view and My issues) */
   .jt { width: 100%; border-collapse: collapse; table-layout: fixed; font-size: 13px }
-  .jt th { position: sticky; top: 0; z-index: 1; padding: 7px 10px; text-align: left; font-size: 10.5px; font-weight: 600; text-transform: uppercase; letter-spacing: .05em; color: var(--mut); background: var(--panel); border-bottom: 1px solid var(--line); white-space: nowrap; user-select: none }
+  .jt th { position: sticky; top: 0; z-index: 1; padding: 5px 10px; text-align: left; font-size: 10.5px; font-weight: 600; text-transform: uppercase; letter-spacing: .05em; color: var(--mut); background: var(--panel); border-bottom: 1px solid var(--line); white-space: nowrap; user-select: none }
   .jt th.sortable { cursor: pointer }
   .jt th.sortable:hover, .jt th.on { color: var(--fg) }
-  .jt td { padding: 7px 10px; border-bottom: 1px solid var(--line); vertical-align: middle; white-space: nowrap; overflow: hidden; text-overflow: ellipsis }
+  .jt td { padding: 5px 10px; border-bottom: 1px solid var(--line); vertical-align: middle; white-space: nowrap; overflow: hidden; text-overflow: ellipsis }
   .jt tbody tr:last-child td { border-bottom: 0 }
   .jt tbody tr { cursor: pointer }
   .jt tbody tr:hover td { background: var(--hov) }
@@ -109,7 +109,10 @@
   .sgoal { font-size: 12px; color: var(--mut); margin: -4px 0 8px 24px }
   .sempty { padding: 12px 14px; color: var(--mut); font-size: 12px }
   .iav { display: inline-flex; align-items: center; justify-content: center; width: 20px; height: 20px; border-radius: 50%; color: #fff; font-size: 9px; font-weight: 700; flex: none }
-  .issue.done .isum div { color: var(--mut); text-decoration: line-through; text-decoration-color: color-mix(in srgb, var(--mut) 60%, transparent) }
+  .isum > div { display: flex; align-items: baseline; gap: 8px; min-width: 0 }
+  .ist-t { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis }
+  .ipar { flex: 0 10 auto; min-width: 40px; overflow: hidden; text-overflow: ellipsis; font-size: 11.5px; color: var(--mut) }
+  .issue.done .isum .ist-t { color: var(--mut); text-decoration: line-through; text-decoration-color: color-mix(in srgb, var(--mut) 60%, transparent) }
   .icta { margin: 40px auto; max-width: 460px; padding: 24px; border: 1px dashed var(--line); border-radius: 10px; color: var(--mut); display: flex; flex-direction: column; gap: 12px; align-items: flex-start; line-height: 1.55 }
   .icta b { color: var(--fg); font-size: 15px }
   /* GitHub view */
@@ -200,8 +203,8 @@
   .wsum { font-size: 14px; font-weight: 600; line-height: 1.4 }
   code.bn { font: 12px ui-monospace, Consolas, monospace; padding: 1px 6px; border-radius: 4px; background: var(--btn) }
   h2 { margin: 4px 0 12px; font-size: 11px; text-transform: uppercase; letter-spacing: .06em; color: var(--mut); font-weight: 600; display: flex; gap: 8px; align-items: baseline }
-  #grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(320px, 1fr)); gap: 12px }
-  .card { position: relative; display: flex; flex-direction: column; gap: 7px; padding: 12px 14px; background: var(--panel); border: 1px solid var(--line); border-radius: 9px; cursor: pointer; min-height: 132px }
+  #grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(260px, 1fr)); gap: 10px }
+  .card { position: relative; display: flex; flex-direction: column; gap: 6px; padding: 9px 12px 10px; background: var(--panel); border: 1px solid var(--line); border-radius: 9px; cursor: pointer }
   .card:hover { border-color: var(--acc) }
   .card:focus-visible { outline: 2px solid var(--acc); outline-offset: 1px }
   .card.attn { border-color: color-mix(in srgb, var(--warn) 60%, transparent) }
@@ -209,19 +212,17 @@
   .card.dragging { opacity: .5 }
   .card.drop { outline: 2px dashed var(--acc); outline-offset: 2px }
   .top { display: flex; align-items: center; gap: 8px; min-width: 0 }
-  .name { font-size: 15px; font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap }
+  .name { font-size: 14px; font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap }
   .side { flex: none; font-size: 9px; font-weight: 700; letter-spacing: .04em; padding: 2px 5px; border-radius: 3px; border: 1px solid var(--line); color: var(--mut) }
-  .more { margin-left: auto; flex: none; width: 26px; height: 24px; border: 0; border-radius: 5px; background: none; color: var(--mut); font-size: 16px; cursor: pointer; line-height: 1 }
+  .more { margin-left: auto; flex: none; width: 24px; height: 20px; border: 0; border-radius: 5px; background: none; color: var(--mut); font-size: 16px; cursor: pointer; line-height: 1 }
   .more:hover { background: var(--hov); color: var(--fg) }
-  .path { font-size: 11.5px; color: var(--mut); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; direction: rtl; text-align: left }
-  .path bdi { direction: ltr }
-  .row { display: flex; align-items: center; flex-wrap: wrap; gap: 6px 10px; min-height: 20px }
-  .branch { display: inline-flex; align-items: center; gap: 5px; max-width: 100%; padding: 1px 8px; border-radius: 10px; background: var(--btn); font-size: 12px; font-weight: 500; overflow: hidden; white-space: nowrap; text-overflow: ellipsis }
-  .chip { font-size: 12px; white-space: nowrap }
+  .row { display: flex; align-items: center; gap: 8px; min-height: 20px; min-width: 0 }
+  .row.bad { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 12px }
+  .row .branch { min-width: 0 }
+  .when { margin-left: auto; font-size: 11.5px; color: var(--mut); white-space: nowrap }
+  .branch { display: block; max-width: 100%; padding: 1px 8px; border-radius: 10px; background: var(--btn); font-size: 12px; font-weight: 500; overflow: hidden; white-space: nowrap; text-overflow: ellipsis }
+  .chip { flex: none; font-size: 12px; white-space: nowrap }
   .ok { color: var(--add) } .warn { color: var(--warn) } .bad { color: var(--del) }
-  .last { font-size: 12px; color: var(--mut); overflow: hidden; text-overflow: ellipsis; white-space: nowrap }
-  .last b { color: var(--fg); font-weight: 500 }
-  .foot { margin-top: auto; display: flex; align-items: center; gap: 8px; font-size: 11.5px; color: var(--mut) }
   .skel { height: 12px; border-radius: 4px; background: var(--hov); animation: pulse 1.2s ease-in-out infinite }
   @keyframes pulse { 50% { opacity: .45 } }
   .spin { width: 12px; height: 12px; border: 2px solid var(--line); border-top-color: var(--acc); border-radius: 50%; animation: s .8s linear infinite; flex: none }
@@ -234,8 +235,8 @@
   .menu button:hover { background: var(--hov) }
   .menu button.danger { color: var(--del) }
   .menu hr { border: 0; height: 1px; margin: 4px 6px; background: var(--line) }
-  /* side drawers (Integrations, Clone, Start work): slide in from the right, under the header */
-  #dlg { position: fixed; inset: 52px 0 0 0; z-index: 20; background: rgba(0,0,0,.32); animation: fadein .18s ease }
+  /* side drawers (Integrations, Clone, Start work): slide in from the right */
+  #dlg { position: fixed; inset: 0; z-index: 20; background: rgba(0,0,0,.32); animation: fadein .18s ease }
   #dlg[hidden] { display: none }
   .dbox {
     position: absolute; top: 0; right: 0; bottom: 0; width: min(580px, 100%); display: flex; flex-direction: column;
@@ -341,16 +342,12 @@
 </style>
 </head>
 <body>
-<header>
-  <h1><img src="../web/icon.svg" alt="" width="24" height="24">evolve-graph</h1>
-  <div class="sp"></div>
-  <button class="btn" id="intBtn" title="Integrations: GitHub, Jira">Integrations</button>
-</header>
 <main>
   <!-- one view per source: your repositories, then each integration -->
   <nav id="views">
+    <h1 class="brand"><img src="../web/icon.svg" alt="" width="22" height="22"><span>evolve-graph</span></h1>
     <button data-view="repos"><svg viewBox="0 0 16 16"><path d="M2 7.5 8 2.5l6 5M3.5 6.5V13.5h3.5v-4h2v4h3.5V6.5" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round"/></svg><span>Home</span><small id="nRepos"></small></button>
-    <div class="vsep">Integrations</div>
+    <div class="vsep">Integrations<button class="vset" id="intSide" title="Add or manage integrations: GitHub, Jira"><svg viewBox="0 0 16 16"><path d="M8 3v10M3 8h10" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/></svg></button></div>
     <button data-view="jira"><svg viewBox="0 0 16 16"><path d="M8 1.8 14.2 8 8 14.2 1.8 8zM8 5.2 10.8 8 8 10.8 5.2 8z" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linejoin="round"/></svg><span>Jira</span><small id="nJira"></small></button>
     <button data-view="github"><svg viewBox="0 0 16 16"><path d="M6 13.5c-3 .9-3-1.5-4.2-1.8M10 15v-2.3c0-.7.1-1.2-.3-1.6 2-.2 4.1-1 4.1-4.5a3.5 3.5 0 0 0-1-2.4 3.2 3.2 0 0 0-.1-2.4s-.8-.2-2.6 1a9 9 0 0 0-4.6 0C3.7 1.6 2.9 1.8 2.9 1.8a3.2 3.2 0 0 0-.1 2.4 3.5 3.5 0 0 0-1 2.4c0 3.5 2.1 4.3 4.1 4.5-.4.4-.4.9-.3 1.6V15" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round"/></svg><span>GitHub</span><small id="nGithub"></small></button>
   </nav>
