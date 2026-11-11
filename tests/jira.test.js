@@ -50,6 +50,39 @@ test('myIssues asks for open issues assigned to me and maps them', async () => {
   assert.equal(i.updated, Date.parse('2026-11-10T10:00:00.000Z'));
 });
 
+test('boards lists every page', async () => {
+  const f = fakeFetch(
+    [200, { values: [{ id: 1, name: 'CPQ board', type: 'scrum', location: { projectKey: 'CPQ' } }], isLast: false }],
+    [200, { values: [{ id: 2, name: 'Ops', type: 'kanban' }], isLast: true }]);
+  assert.deepEqual(await jira.boards(CREDS, f), [
+    { id: 1, name: 'CPQ board', type: 'scrum', project: 'CPQ' }, { id: 2, name: 'Ops', type: 'kanban', project: '' }]);
+  assert.match(f.calls[0].url, /\/rest\/agile\/1\.0\/board\?startAt=0&maxResults=100$/);
+  assert.match(f.calls[1].url, /startAt=1&/);
+});
+
+test('boardBacklog: active sprint first, then future, then the backlog', async () => {
+  const issue = (key, cat) => ({ key, fields: { summary: key, status: { name: cat, statusCategory: { key: cat } }, assignee: { displayName: 'Ana', accountId: 'x' } } });
+  const f = fakeFetch(
+    [200, { values: [{ id: 9, name: 'Sprint 13', state: 'future' }, { id: 8, name: 'Sprint 12', state: 'active', startDate: '2026-11-03T09:00:00.000Z', endDate: '2026-11-17T09:00:00.000Z', goal: 'Prices' }], isLast: true }],
+    [200, { issues: [issue('CPQ-1', 'indeterminate'), issue('CPQ-2', 'done')], total: 2 }], // sprint 12 (active, asked first)
+    [200, { issues: [issue('CPQ-3', 'new')], total: 1 }], // sprint 13
+    [200, { issues: [issue('CPQ-4', 'new')], total: 1 }]); // backlog
+  const r = await jira.boardBacklog(CREDS, 5, f);
+  assert.deepEqual(r.sprints.map(s => [s.name, s.state, s.issues.map(i => i.key)]), [['Sprint 12', 'active', ['CPQ-1', 'CPQ-2']], ['Sprint 13', 'future', ['CPQ-3']]]);
+  assert.equal(r.sprints[0].goal, 'Prices');
+  assert.equal(r.sprints[0].end, Date.parse('2026-11-17T09:00:00.000Z'));
+  assert.deepEqual(r.backlog.map(i => [i.key, i.assignee.name]), [['CPQ-4', 'Ana']]);
+  assert.match(f.calls[0].url, /\/board\/5\/sprint\?state=active,future/);
+  assert.match(f.calls[1].url, /\/board\/5\/sprint\/8\/issue\?fields=summary,/);
+  assert.match(f.calls[3].url, /\/board\/5\/backlog\?fields=/);
+});
+
+test('boardBacklog on a kanban board (no sprints) returns just the backlog', async () => {
+  const f = fakeFetch([400, { errorMessages: ['The board does not support sprints'] }], [200, { issues: [{ key: 'OPS-1', fields: {} }], total: 1 }]);
+  const r = await jira.boardBacklog(CREDS, 2, f);
+  assert.deepEqual([r.sprints, r.backlog.map(i => i.key)], [[], ['OPS-1']]);
+});
+
 test('branchName follows the template and stays a valid git branch name', () => {
   const issue = { key: 'CPQ-571', summary: 'Display Cost Price and Sell Price on Quote Items', type: 'Story', project: 'CPQ' };
   assert.equal(jira.branchName(issue), 'CPQ-571-Display-Cost-Price-and-Sell-Price-on-Quote-Items');

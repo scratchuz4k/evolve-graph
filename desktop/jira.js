@@ -54,30 +54,79 @@ async function whoami(creds, fetchImpl) {
 }
 
 const MY_ISSUES_JQL = 'assignee = currentUser() AND statusCategory != Done ORDER BY updated DESC';
+const FIELDS = ['summary', 'status', 'priority', 'issuetype', 'updated', 'project', 'parent', 'assignee'];
+
+/** A Jira issue as the pages use it. */
+function mapIssue(creds, i) {
+  const f = i.fields || {};
+  return {
+    key: i.key,
+    summary: f.summary || '',
+    status: f.status ? f.status.name : '',
+    statusCat: f.status && f.status.statusCategory ? f.status.statusCategory.key : 'new', // new | indeterminate | done
+    priority: f.priority ? f.priority.name : '',
+    type: f.issuetype ? f.issuetype.name : '',
+    subtask: !!(f.issuetype && f.issuetype.subtask),
+    project: f.project ? f.project.key : i.key.split('-')[0],
+    projectName: f.project ? f.project.name : '',
+    parent: f.parent ? { key: f.parent.key, summary: (f.parent.fields && f.parent.fields.summary) || '' } : null,
+    assignee: f.assignee ? { name: f.assignee.displayName || '', id: f.assignee.accountId || '' } : null,
+    updated: f.updated ? Date.parse(f.updated) : 0,
+    url: `${creds.site}/browse/${i.key}`,
+  };
+}
 
 /** Open issues assigned to you, most recently updated first (up to 100). */
 async function myIssues(creds, fetchImpl) {
   const res = await call(creds, '/rest/api/3/search/jql', {
-    method: 'POST', fetchImpl,
-    body: { jql: MY_ISSUES_JQL, maxResults: 100, fields: ['summary', 'status', 'priority', 'issuetype', 'updated', 'project', 'parent'] },
+    method: 'POST', fetchImpl, body: { jql: MY_ISSUES_JQL, maxResults: 100, fields: FIELDS },
   });
-  return (res.issues || []).map(i => {
-    const f = i.fields || {};
-    return {
-      key: i.key,
-      summary: f.summary || '',
-      status: f.status ? f.status.name : '',
-      statusCat: f.status && f.status.statusCategory ? f.status.statusCategory.key : 'new', // new | indeterminate | done
-      priority: f.priority ? f.priority.name : '',
-      type: f.issuetype ? f.issuetype.name : '',
-      subtask: !!(f.issuetype && f.issuetype.subtask),
-      project: f.project ? f.project.key : i.key.split('-')[0],
-      projectName: f.project ? f.project.name : '',
-      parent: f.parent ? { key: f.parent.key, summary: (f.parent.fields && f.parent.fields.summary) || '' } : null,
-      updated: f.updated ? Date.parse(f.updated) : 0,
-      url: `${creds.site}/browse/${i.key}`,
-    };
-  });
+  return (res.issues || []).map(i => mapIssue(creds, i));
+}
+
+/** Every page of an Agile API list (`values` or `issues`), up to `max` items. */
+async function paged(creds, pathname, key, fetchImpl, max = 500) {
+  const out = [];
+  for (let startAt = 0; out.length < max;) {
+    const sep = pathname.includes('?') ? '&' : '?';
+    const r = await call(creds, `${pathname}${sep}startAt=${startAt}&maxResults=100`, { fetchImpl });
+    const items = r[key] || [];
+    out.push(...items);
+    startAt += items.length;
+    if (!items.length || r.isLast || (r.total !== undefined && startAt >= r.total)) break;
+  }
+  return out.slice(0, max);
+}
+
+/** Boards you can see (Jira Software): [{id, name, type: scrum | kanban, project}]. */
+async function boards(creds, fetchImpl) {
+  const list = await paged(creds, '/rest/agile/1.0/board', 'values', fetchImpl, 300);
+  return list.map(b => ({ id: b.id, name: b.name, type: b.type, project: b.location ? b.location.projectKey || '' : '' }));
+}
+
+/**
+ * A board's backlog view: its active and future sprints with their issues, then the backlog.
+ * Kanban boards have no sprints: just the backlog (the board's issues not done).
+ */
+async function boardBacklog(creds, boardId, fetchImpl) {
+  const id = Number(boardId);
+  if (!Number.isInteger(id) || id <= 0) throw new Error('Choose a board.');
+  const q = `fields=${FIELDS.join(',')}`;
+  let sprints = [];
+  try {
+    sprints = await paged(creds, `/rest/agile/1.0/board/${id}/sprint?state=active,future`, 'values', fetchImpl, 50);
+  } catch (e) {
+    if (!/\b400\b/.test(e.message)) throw e; // kanban: "The board does not support sprints"
+  }
+  const order = { active: 0, future: 1 };
+  sprints.sort((a, b) => (order[a.state] - order[b.state]) || (Date.parse(a.startDate || 0) - Date.parse(b.startDate || 0)) || a.id - b.id);
+  const withIssues = await Promise.all(sprints.map(async s => ({
+    id: s.id, name: s.name, state: s.state, goal: s.goal || '',
+    start: s.startDate ? Date.parse(s.startDate) : 0, end: s.endDate ? Date.parse(s.endDate) : 0,
+    issues: (await paged(creds, `/rest/agile/1.0/board/${id}/sprint/${s.id}/issue?${q}`, 'issues', fetchImpl, 500)).map(i => mapIssue(creds, i)),
+  })));
+  const backlog = (await paged(creds, `/rest/agile/1.0/board/${id}/backlog?${q}`, 'issues', fetchImpl, 500)).map(i => mapIssue(creds, i));
+  return { sprints: withIssues, backlog };
 }
 
 /** Words of a text as branch-safe ASCII ("Preço do item" → ["Preco", "do", "item"]). */
@@ -110,4 +159,4 @@ function branchName(issue, template = DEFAULT_TEMPLATE, max = DEFAULT_MAX) {
   return s || String(issue.key);
 }
 
-module.exports = { normalizeSite, call, whoami, myIssues, branchName, words, MY_ISSUES_JQL, DEFAULT_TEMPLATE, DEFAULT_MAX };
+module.exports = { normalizeSite, call, whoami, myIssues, boards, boardBacklog, mapIssue, branchName, words, MY_ISSUES_JQL, DEFAULT_TEMPLATE, DEFAULT_MAX };

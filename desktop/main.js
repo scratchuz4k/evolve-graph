@@ -585,6 +585,7 @@ function jiraPrefs() {
     base: typeof p.base === 'string' && p.base.trim() ? p.base : 'dev',
     fetch: p.fetch !== false,
     repoByProject: p.repoByProject && typeof p.repoByProject === 'object' ? p.repoByProject : {},
+    board: Number.isInteger(p.board) ? p.board : null, // the Jira view's board
   };
 }
 function jiraCreds() {
@@ -605,7 +606,7 @@ ipcMain.handle('int:jira:connect', async (e, { site, email, token } = {}) => {
     const me = await jira.whoami({ site, email, token });
     if (!safeStorage.isEncryptionAvailable()) throw new Error("Windows can't encrypt the token here, so it won't be saved.");
     state.integrations.jira = { site, email, token: safeStorage.encryptString(token).toString('base64'), accountId: me.accountId, name: me.name };
-    issueCache = null;
+    issueCache = null; boardCache = null; backlogCache.clear();
     saveState();
     return { ok: true, status: integrationsStatus() };
   } catch (err) { return { ok: false, error: err.message }; }
@@ -613,7 +614,7 @@ ipcMain.handle('int:jira:connect', async (e, { site, email, token } = {}) => {
 ipcMain.handle('int:jira:disconnect', e => {
   if (!homeOf(e)) return null;
   delete state.integrations.jira;
-  issueCache = null;
+  issueCache = null; boardCache = null; backlogCache.clear();
   saveState();
   return integrationsStatus();
 });
@@ -640,6 +641,34 @@ ipcMain.handle('jira:issues', async (e, fresh) => {
     const list = await jira.myIssues(creds);
     issueCache = { at: Date.now(), list };
     return { ok: true, issues: list, site: creds.site };
+  } catch (err) { return { ok: false, error: err.message }; }
+});
+// The Jira view: boards, and one board's sprints + backlog (cached a minute; ↻ reloads)
+let boardCache = null; // {at, list}
+const backlogCache = new Map(); // board id -> {at, data}
+ipcMain.handle('jira:boards', async (e, fresh) => {
+  if (!homeOf(e)) return null;
+  const creds = jiraCreds();
+  if (!creds) return { ok: false, notConnected: true };
+  try {
+    if (fresh || !boardCache || Date.now() - boardCache.at > 300000) boardCache = { at: Date.now(), list: await jira.boards(creds) };
+    return { ok: true, boards: boardCache.list, board: jiraPrefs().board, site: creds.site, me: state.integrations.jira.accountId || null };
+  } catch (err) { return { ok: false, error: err.message }; }
+});
+ipcMain.handle('jira:backlog', async (e, boardId, fresh) => {
+  if (!homeOf(e)) return null;
+  const creds = jiraCreds();
+  if (!creds) return { ok: false, notConnected: true };
+  const id = Number(boardId);
+  if (!Number.isInteger(id) || id <= 0) return { ok: false, error: 'Choose a board.' };
+  const p = jiraPrefs();
+  if (p.board !== id) { p.board = id; state.jiraPrefs = p; saveState(); } // remembered for next time
+  const c = backlogCache.get(id);
+  if (!fresh && c && Date.now() - c.at < 60000) return { ok: true, ...c.data };
+  try {
+    const data = await jira.boardBacklog(creds, id);
+    backlogCache.set(id, { at: Date.now(), data });
+    return { ok: true, ...data };
   } catch (err) { return { ok: false, error: err.message }; }
 });
 /** Branch name for an issue (template preview in Integrations, suggestion in Start work). */
@@ -763,6 +792,11 @@ function cloneRun(e, { url, parent, name } = {}, token) {
 
 // ------------------------------------------------------------------ smoke test
 
+/** Screenshot for GG_SMOKE_SHOT; a failure (e.g. the screen is locked) is reported, not fatal. */
+async function saveShot(wc, name, lines) {
+  try { fs.writeFileSync(path.join(process.env.GG_SMOKE_SHOT, name), (await wc.capturePage()).toPNG()); }
+  catch (err) { lines.push(`SMOKE SHOT ${name} skipped: ${err.message}`); }
+}
 async function smokeRun(W) {
   const lines = [];
   let failed = false;
@@ -797,8 +831,7 @@ async function smokeRun(W) {
   const wc = W.win.webContents, shot = async name => {
     if (!process.env.GG_SMOKE_SHOT) return;
     await sleep(300);
-    try { fs.writeFileSync(path.join(process.env.GG_SMOKE_SHOT, name), (await wc.capturePage()).toPNG()); }
-    catch (err) { lines.push(`SMOKE SHOT ${name} skipped: ${err.message}`); } // e.g. the screen is locked
+    await saveShot(wc, name, lines);
   };
   const jr = await wc.executeJavaScript(`(async () => {
     const wait = ms => new Promise(r => setTimeout(r, ms)), q = id => document.getElementById(id);
@@ -815,7 +848,7 @@ async function smokeRun(W) {
       { key: 'CPQ-612', summary: 'Quote PDF shows wrong currency symbol for CHF', status: 'To Do', statusCat: 'new', priority: 'Highest', type: 'Bug', project: 'CPQ', updated: now - 3 * 86400e3, url: 'https://example.atlassian.net/browse/CPQ-612', parent: null },
     ];
     window.__view = VIEW; // put back afterwards (the view is remembered)
-    setView('jira');
+    setView('repos'); // My issues sits under the repositories
     renderIssues();
     return { card, preview, shown: document.querySelectorAll('#ilist .issue').length, groups: document.querySelectorAll('#ilist .igroup').length };
   })()`);
@@ -833,7 +866,31 @@ async function smokeRun(W) {
     return { rows: document.querySelectorAll('#glist .grow').length, open: document.querySelectorAll('#glist [data-open]').length, clone: document.querySelectorAll('#glist [data-clone]').length };
   })()`);
   await shot('home-github.png');
-  await wc.executeJavaScript(`setView('jira'); true`);
+  // Jira view: a made-up board with an active sprint, a future one and the backlog
+  const bd = await wc.executeJavaScript(`(() => {
+    const now = Date.now(), I = (key, summary, status, cat, type, prio, who) => ({ key, summary, status, statusCat: cat, type, priority: prio, project: 'CPQ', updated: now,
+      url: 'https://example.atlassian.net/browse/' + key, parent: null, assignee: who ? { name: who, id: who === 'Marcos Ferreira' ? 'me' : 'x' } : null });
+    loadedFor.add(1);
+    BD.shut = new Set(['s3']);
+    Object.assign(BD, { connected: true, me: 'me', site: 'https://example.atlassian.net', boards: [{ id: 1, name: 'CPQ board', type: 'scrum', project: 'CPQ' }, { id: 2, name: 'Ops', type: 'kanban', project: 'OPS' }], board: 1, error: '', loading: false, data: {
+      sprints: [
+        { id: 2, name: 'CPQ Sprint 12', state: 'active', goal: 'Prices on quote items', start: now - 7 * 86400e3, end: now + 7 * 86400e3, issues: [
+          I('CPQ-571', 'Display Cost Price and Sell Price on Quote Items', 'Code Review', 'indeterminate', 'Story', 'Medium', 'Marcos Ferreira'),
+          I('CPQ-101', 'Show queue position on Cloud Market jobs', 'In Progress', 'indeterminate', 'Story', 'High', 'Steve Oliveira'),
+          I('CPQ-588', 'Rounding of sell price with discounts', 'Done', 'done', 'Bug', 'High', 'Marcos Ferreira'),
+          I('CPQ-590', 'Quote summary totals per charge type', 'To Do', 'new', 'Task', 'Low', null)] },
+        { id: 3, name: 'CPQ Sprint 13', state: 'future', goal: '', start: 0, end: 0, issues: [I('CPQ-600', 'Export quotes to CSV', 'To Do', 'new', 'Story', 'Medium', null)] },
+      ],
+      backlog: [I('CPQ-612', 'Quote PDF shows wrong currency symbol for CHF', 'To Do', 'new', 'Bug', 'Highest', null), I('CPQ-615', 'Bulk edit quote items', 'To Do', 'new', 'Story', 'Low', 'Ana Silva')],
+    } });
+    setView('jira');
+    renderBoard();
+    return { sections: document.querySelectorAll('#blist .sprint').length, rows: document.querySelectorAll('#blist .issue').length, boards: document.querySelectorAll('#bselect option').length };
+  })()`);
+  await shot('home-backlog.png');
+  lines.push(`SMOKE JIRA BOARD sections=${bd.sections} rows=${bd.rows} boards=${bd.boards}`);
+  if (bd.sections !== 3 || bd.rows !== 7 || bd.boards !== 2) failed = true;
+  await wc.executeJavaScript(`setView('repos'); true`);
   // Start work on CPQ-571: the first Home repo's branches are read (real), the issue's ones listed
   const sw = await wc.executeJavaScript(`(async () => {
     document.querySelector('#ilist .issue[data-key="CPQ-571"]').click();
@@ -904,8 +961,7 @@ async function smokeRun(W) {
           setTimeout(() => { if (${tree}) document.querySelector('#detail [data-dact="tree"]')?.click(); }, 900);
         })()`);
         await sleep(1800);
-        const img = await R.view.webContents.capturePage();
-        fs.writeFileSync(path.join(process.env.GG_SMOKE_SHOT, `drawer-${SMOKE.indexOf(p)}-${tree ? 'tree' : 'list'}.png`), img.toPNG());
+        await saveShot(R.view.webContents, `drawer-${SMOKE.indexOf(p)}-${tree ? 'tree' : 'list'}.png`, lines);
         if (tree) await R.view.webContents.executeJavaScript(`document.querySelector('#detail [data-dact="tree"]')?.click()`);
       }
       // toolbar states the repo may not be in: fetching, commits to pull, commits to push (shown, not real)
@@ -917,8 +973,7 @@ async function smokeRun(W) {
         q('#pullMenu').hidden = false; // shows the pull mode menu (checkmark) in the same shot
       })()`);
       await sleep(300);
-      const img = await R.view.webContents.capturePage();
-      fs.writeFileSync(path.join(process.env.GG_SMOKE_SHOT, `toolbar-${SMOKE.indexOf(p)}-states.png`), img.toPNG());
+      await saveShot(R.view.webContents, `toolbar-${SMOKE.indexOf(p)}-states.png`, lines);
     }
     if (R.errors.length || !pg.drawerOk) failed = true;
     lines.push(`SMOKE ${R.errors.length || !pg.drawerOk ? 'FAIL' : 'OK'} [${p}] side=${locate(p).side} rows=${pg.rows} sidebar=${pg.side} homeButton=${pg.home} drawer: ${pg.drawer}`,

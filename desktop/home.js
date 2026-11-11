@@ -347,13 +347,15 @@ function bindJiraCard(st) {
       toast(`Jira connected as ${r.status.jira.name}`);
       renderIntegrations(r.status);
       loadIssues(true);
+      Object.assign(BD, { boards: null, data: null, error: '' });
+      if (VIEW === 'jira') loadBoards(true);
       return;
     }
     b.disabled = false; b.textContent = 'Connect';
     err((r && r.error) || 'Could not connect.');
   });
   for (const id of ['jiSite', 'jiEmail', 'jiTok']) if ($(id)) $(id).addEventListener('keydown', e => { if (e.key === 'Enter') $('jiOn').click(); });
-  on('jiOff', async () => { renderIntegrations(await api.jiraDisconnect()); toast('Jira disconnected'); loadIssues(); });
+  on('jiOff', async () => { renderIntegrations(await api.jiraDisconnect()); toast('Jira disconnected'); loadIssues(); Object.assign(BD, { boards: null, data: null, error: '' }); if (VIEW === 'jira') loadBoards(); });
   const preview = async () => {
     const sample = (ISS.list && ISS.list[0]) || SAMPLE;
     const n = await api.jiraBranchName(sample, $('jiTpl').value, parseInt($('jiMax').value, 10) || 0);
@@ -405,18 +407,29 @@ function checkedOutIn(key) {
   const re = new RegExp(`(^|[^A-Za-z0-9])${key}(?![0-9])`, 'i');
   return repos.filter(r => { const s = status.get(r.path); return s && s.ok && s.branch && re.test(s.branch); }).map(r => r.title);
 }
-function issueHtml(i) {
+/** Initials in a colored circle (Jira assignees). */
+function avatar(name) {
+  const ini = String(name || '?').split(/\s+/).filter(Boolean).slice(0, 2).map(w => w[0]).join('').toUpperCase();
+  let h = 0;
+  for (const ch of String(name || '')) h = (h * 31 + ch.charCodeAt(0)) | 0;
+  const colors = ['#4ea1ff', '#f78c40', '#57c785', '#e05d9e', '#b388ff', '#e2b340', '#36c2c2', '#ff6b6b'];
+  return `<span class="iav" style="background:${colors[Math.abs(h) % colors.length]}" title="${esc(name || 'Unassigned')}">${esc(ini)}</span>`;
+}
+// board = in the Jira view: the assignee instead of the update time
+function issueHtml(i, board) {
   const [color, glyph] = TYPE[(i.type || '').toLowerCase()] || (i.subtask ? TYPE.subtask : ['#8a909c', (i.type || '?')[0].toUpperCase()]);
   const [pg, pc] = PRIO[(i.priority || '').toLowerCase()] || ['', ''];
   const on = checkedOutIn(i.key);
-  return `<div class="issue" data-key="${esc(i.key)}" title="Click to start work: create its branch">`
+  const who = board ? (i.assignee ? avatar(i.assignee.name) : '<span class="iav" style="background:var(--btn);color:var(--mut)" title="Unassigned">–</span>')
+    : `<span class="iupd" title="Updated ${new Date(i.updated).toLocaleString()}">${rel(i.updated / 1000)}</span>`;
+  return `<div class="issue${board ? ' board' : ''}${i.statusCat === 'done' ? ' done' : ''}" data-key="${esc(i.key)}" title="Click to start work: create its branch">`
     + `<span class="itype" style="background:${color}" title="${esc(i.type)}">${esc(glyph)}</span>`
     + `<a class="ikey" href="${esc(i.url)}" target="_blank" title="Open in Jira">${esc(i.key)}</a>`
     + `<div class="isum"><div title="${esc(i.summary)}">${esc(i.summary)}</div>`
     + (i.parent ? `<small title="${esc(i.parent.summary)}">in ${esc(i.parent.key)} · ${esc(i.parent.summary)}</small>` : '') + '</div>'
     + `<span class="ist ${esc(i.statusCat)}" title="${esc(i.status)}">${esc(i.status)}</span>`
     + `<span class="iprio" style="color:${pc}" title="Priority: ${esc(i.priority)}">${pg ? pg + ' ' + esc(i.priority) : ''}</span>`
-    + `<span class="iupd" title="Updated ${new Date(i.updated).toLocaleString()}">${rel(i.updated / 1000)}</span>`
+    + who
     + `<span class="ion" title="${on.length ? 'Its branch is checked out in ' + esc(on.join(', ')) : ''}">${on.length ? '⑂ ' + esc(on.join(', ')) : ''}</span>`
     + '<button class="btn igo" data-start>Start work</button></div>';
 }
@@ -425,11 +438,10 @@ function renderIssues() {
   $('ireload').hidden = $('ifilter').hidden = !ISS.connected;
   $('ireload').disabled = ISS.loading;
   $('ireload').textContent = ISS.loading ? 'Loading…' : '↻ Reload';
-  $('isite').textContent = ISS.site ? ISS.site.replace('https://', '') : '';
-  n.textContent = ISS.connected === false ? 'connect' : ISS.list ? ISS.list.length : '';
+  n.textContent = ISS.connected === false ? 'connect' : '';
   if (ISS.connected === false) {
     $('icount').textContent = '';
-    box.innerHTML = '<div class="icta"><b>Jira</b><div>Connect Jira to see the issues assigned to you here, and create the branch for one in a click.</div>'
+    box.innerHTML = '<div class="icta"><div>Connect Jira to see the issues assigned to you here, and create the branch for one in a click.</div>'
       + '<button class="btn primary" id="iconnect">Connect Jira…</button></div>';
     return;
   }
@@ -445,7 +457,7 @@ function renderIssues() {
   const groups = GROUPS.map(([cat, title]) => [title, list.filter(i => i.statusCat === cat)])
     .concat([['Other', list.filter(i => !GROUPS.some(([c]) => c === i.statusCat))]]);
   box.innerHTML = (ISS.error ? `<div class="err" style="margin-bottom:8px">${esc(ISS.error)}</div>` : '')
-    + (groups.filter(([, l]) => l.length).map(([title, l]) => `<div class="igroup">${title}<span>${l.length}</span></div><div class="jrows">${l.map(issueHtml).join('')}</div>`).join('')
+    + (groups.filter(([, l]) => l.length).map(([title, l]) => `<div class="igroup">${title}<span>${l.length}</span></div><div class="jrows">${l.map(i => issueHtml(i)).join('')}</div>`).join('')
       || `<div class="icta">${q ? 'No issues match.' : 'Nothing assigned to you that is still open. 🎉'}</div>`);
 }
 $('ilist').addEventListener('click', e => {
@@ -457,6 +469,108 @@ $('ilist').addEventListener('click', e => {
 });
 $('ifilter').addEventListener('input', renderIssues);
 $('ireload').addEventListener('click', () => loadIssues(true));
+
+// ------------------------------------------------------------------ Jira view: a board's sprints and backlog
+
+// BD.data = {sprints: [{id, name, state, goal, start, end, issues}], backlog: [issues]} of BD.board
+const BD = { connected: null, boards: null, board: null, me: null, site: '', data: null, error: '', loading: false, shut: new Set(['backlog']) };
+const loadedFor = new Set(); // sprints opened by default once (active ones), per board
+
+async function loadBoards(fresh) {
+  BD.loading = true;
+  renderBoard();
+  const r = await api.jiraBoards(fresh);
+  BD.loading = false;
+  if (r && r.notConnected) { Object.assign(BD, { connected: false, boards: null, data: null }); return renderBoard(); }
+  if (!r || !r.ok) { Object.assign(BD, { connected: true, error: (r && r.error) || 'Could not load your boards.' }); return renderBoard(); }
+  Object.assign(BD, { connected: true, boards: r.boards, me: r.me, site: r.site, error: '' });
+  // the remembered board, else one of the project you have issues in, else the first
+  const proj = ISS.list && ISS.list[0] && ISS.list[0].project;
+  const pick = r.boards.find(b => b.id === (BD.board || r.board)) || r.boards.find(b => b.project === proj && b.type === 'scrum')
+    || r.boards.find(b => b.project === proj) || r.boards[0];
+  BD.board = pick ? pick.id : null;
+  if (BD.board) loadBacklog(fresh); else renderBoard();
+}
+async function loadBacklog(fresh) {
+  const id = BD.board;
+  BD.loading = true;
+  if (fresh !== true) BD.data = null;
+  renderBoard();
+  const r = await api.jiraBacklog(id, fresh);
+  if (BD.board !== id) return; // another board was picked meanwhile
+  BD.loading = false;
+  if (r && r.ok) {
+    BD.data = { sprints: r.sprints, backlog: r.backlog };
+    BD.error = '';
+    if (!loadedFor.has(id)) { // first look at a board: active sprints open, the rest folded
+      loadedFor.add(id);
+      for (const s of r.sprints) (s.state === 'active' ? BD.shut.delete('s' + s.id) : BD.shut.add('s' + s.id));
+      if (!r.sprints.length) BD.shut.delete('backlog'); // kanban: the backlog is all there is
+    }
+  } else BD.error = (r && r.error) || 'Could not load the board.';
+  renderBoard();
+}
+const day = t => new Date(t).toLocaleDateString(undefined, { day: 'numeric', month: 'short' });
+function sectionHtml(id, title, state, sub, goal, issues, all) {
+  const n = c => all.filter(i => i.statusCat === c).length, tot = all.length || 1;
+  const prog = all.length ? `<span class="sprog" title="${n('done')} done · ${n('indeterminate')} in progress · ${n('new')} to do">`
+    + `<i style="width:${n('done') / tot * 100}%;background:var(--add)"></i><i style="width:${n('indeterminate') / tot * 100}%;background:var(--acc)"></i></span>` : '';
+  return `<div class="sprint${BD.shut.has(id) ? ' shut' : ''}" data-sec="${id}">`
+    + `<div class="shead"><span class="tw">▾</span><b>${esc(title)}</b>${state ? `<span class="sstate ${state}">${state}</span>` : ''}`
+    + (sub ? `<span class="sdates">${sub}</span>` : '')
+    + `<span class="sbar">${issues.length === all.length ? all.length : `${issues.length} of ${all.length}`} issue${all.length == 1 ? '' : 's'}${prog}</span></div>`
+    + (goal ? `<div class="sgoal">🎯 ${esc(goal)}</div>` : '')
+    + `<div class="jrows">${issues.map(i => issueHtml(i, true)).join('') || '<div class="sempty">No issues' + (all.length ? ' match.' : '.') + '</div>'}</div></div>`;
+}
+function renderBoard() {
+  const box = $('blist'), on = BD.connected;
+  $('bselect').hidden = $('bfilter').hidden = $('breload').hidden = $('bminew').hidden = !on || !BD.boards;
+  $('breload').disabled = BD.loading;
+  $('breload').textContent = BD.loading ? 'Loading…' : '↻ Reload';
+  $('isite').textContent = BD.site ? BD.site.replace('https://', '') : '';
+  if (BD.boards) {
+    const opts = BD.boards.map(b => `<option value="${b.id}"${b.id === BD.board ? ' selected' : ''}>${esc(b.name)}${b.type === 'kanban' ? ' (kanban)' : ''}</option>`).join('');
+    if ($('bselect').innerHTML !== opts) $('bselect').innerHTML = opts;
+  }
+  if (on === false) {
+    box.innerHTML = '<div class="icta"><b>Jira</b><div>Connect Jira to see your board here: the sprints, the backlog and their tickets, and start a branch for any of them.</div>'
+      + '<button class="btn primary" id="bconnect">Connect Jira…</button></div>';
+    return;
+  }
+  if (BD.error && !BD.data) { box.innerHTML = `<div class="icta"><div class="err">${esc(BD.error)}</div><button class="btn" id="bretry">Try again</button></div>`; return; }
+  if (BD.boards && !BD.boards.length) { box.innerHTML = '<div class="icta">No Jira Software boards you can see.</div>'; return; }
+  if (!BD.data) {
+    box.innerHTML = '<div class="jrows" style="padding:14px;display:flex;flex-direction:column;gap:12px"><div class="skel" style="width:40%"></div><div class="skel" style="width:85%"></div><div class="skel" style="width:70%"></div><div class="skel" style="width:60%"></div></div>';
+    return;
+  }
+  const q = $('bfilter').value.trim().toLowerCase(), mine = $('bmine').checked;
+  const keep = i => (!mine || (i.assignee && i.assignee.id === BD.me))
+    && (!q || i.key.toLowerCase().includes(q) || i.summary.toLowerCase().includes(q) || i.status.toLowerCase().includes(q) || (i.assignee && i.assignee.name.toLowerCase().includes(q)));
+  const d = BD.data;
+  box.innerHTML = (BD.error ? `<div class="err" style="margin-bottom:8px">${esc(BD.error)}</div>` : '')
+    + d.sprints.map(s => sectionHtml('s' + s.id, s.name, s.state, s.start ? `${day(s.start)} – ${day(s.end)}` : '', s.goal, s.issues.filter(keep), s.issues)).join('')
+    + sectionHtml('backlog', 'Backlog', '', '', '', d.backlog.filter(keep), d.backlog);
+}
+/** An issue anywhere on the board (for Start work). */
+const boardIssue = key => BD.data && [...BD.data.sprints.flatMap(s => s.issues), ...BD.data.backlog].find(i => i.key === key);
+$('blist').addEventListener('click', e => {
+  if (e.target.closest('#bconnect')) return openIntegrations(null, 'jira');
+  if (e.target.closest('#bretry')) return BD.boards ? loadBacklog(true) : loadBoards(true);
+  if (e.target.closest('a')) return; // the key opens the issue in Jira
+  const head = e.target.closest('.shead');
+  if (head) {
+    const sec = head.parentElement, id = sec.dataset.sec;
+    BD.shut.has(id) ? BD.shut.delete(id) : BD.shut.add(id);
+    sec.classList.toggle('shut', BD.shut.has(id));
+    return;
+  }
+  const it = e.target.closest('.issue');
+  if (it) openStart(boardIssue(it.dataset.key));
+});
+$('bselect').addEventListener('change', e => { BD.board = +e.target.value; loadBacklog(); });
+$('bfilter').addEventListener('input', renderBoard);
+$('bmine').addEventListener('change', renderBoard);
+$('breload').addEventListener('click', () => loadBacklog(true));
 
 // ------------------------------------------------------------------ GitHub view: your repositories, cloned or not
 
@@ -546,7 +660,7 @@ function setView(v) {
   $('vJira').hidden = v !== 'jira';
   $('vGithub').hidden = v !== 'github';
   if (v === 'github' && !GH.list && !GH.loading) loadGithub(false);
-  if (v === 'jira' && !ISS.list && !ISS.loading) loadIssues();
+  if (v === 'jira' && !BD.boards && !BD.loading) loadBoards();
 }
 $('views').addEventListener('click', e => { const b = e.target.closest('[data-view]'); if (b) setView(b.dataset.view); });
 

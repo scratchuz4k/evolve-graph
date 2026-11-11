@@ -17,6 +17,7 @@
     }
   }
   * { box-sizing: border-box }
+  [hidden] { display: none !important } /* .btn / .chk set a display that would win otherwise */
   html, body { margin: 0; height: 100%; background: var(--bg); color: var(--fg); font: 13px/1.45 system-ui, -apple-system, "Segoe UI", sans-serif }
   ::-webkit-scrollbar { width: 10px; height: 10px }
   ::-webkit-scrollbar-track, ::-webkit-scrollbar-corner { background: transparent }
@@ -74,6 +75,32 @@
   .igo { justify-self: end; padding: 3px 10px; font-size: 12px }
   .issue:hover .igo { background: var(--acc); border-color: var(--acc); color: #fff }
   @media (max-width: 1250px) { .issue { grid-template-columns: 18px 84px minmax(0,1fr) 120px 0 0 minmax(0,120px) 104px } .iprio, .iupd { visibility: hidden } }
+  .hsec { display: flex; align-items: center; gap: 10px; margin: 28px 0 10px }
+  .hsec h2 { margin: 0 }
+  .hsec .sp { flex: 1 }
+  #ilist .icta { margin: 0; max-width: none; padding: 14px 16px; flex-direction: row; align-items: center; justify-content: space-between }
+  #ilist .icta b { display: none }
+  select { background: var(--bg); color: var(--fg); border: 1px solid var(--line); border-radius: 6px; padding: 5px 8px; font: inherit; outline: none; max-width: 280px }
+  select:focus { border-color: var(--acc) }
+  /* Jira view: sprints and the backlog */
+  .sprint { margin-bottom: 18px }
+  .shead { display: flex; align-items: center; gap: 10px; padding: 6px 2px 8px; cursor: pointer; user-select: none }
+  .shead .tw { width: 12px; font-size: 10px; color: var(--mut); transition: transform .12s }
+  .sprint.shut .shead .tw { transform: rotate(-90deg) }
+  .sprint.shut .jrows, .sprint.shut .sgoal { display: none }
+  .shead b { font-size: 14px }
+  .sstate { font-size: 10px; font-weight: 700; letter-spacing: .04em; text-transform: uppercase; padding: 1px 7px; border-radius: 4px; background: var(--btn); color: var(--mut) }
+  .sstate.active { background: color-mix(in srgb, var(--add) 20%, transparent); color: var(--add) }
+  .sdates { font-size: 12px; color: var(--mut) }
+  .sbar { margin-left: auto; display: flex; align-items: center; gap: 10px; font-size: 11.5px; color: var(--mut); white-space: nowrap }
+  .sprog { display: inline-flex; width: 120px; height: 6px; border-radius: 3px; overflow: hidden; background: var(--btn) }
+  .sprog i { display: block }
+  .sgoal { font-size: 12px; color: var(--mut); margin: -4px 0 8px 24px }
+  .sempty { padding: 12px 14px; color: var(--mut); font-size: 12px }
+  .iav { display: inline-flex; align-items: center; justify-content: center; width: 20px; height: 20px; border-radius: 50%; color: #fff; font-size: 9px; font-weight: 700; flex: none }
+  .issue.board { grid-template-columns: 18px 84px minmax(0,1fr) 130px 92px 22px minmax(0,130px) 112px }
+  .issue.done .isum div { color: var(--mut); text-decoration: line-through; text-decoration-color: color-mix(in srgb, var(--mut) 60%, transparent) }
+  @media (max-width: 1250px) { .issue.board { grid-template-columns: 18px 84px minmax(0,1fr) 120px 0 22px minmax(0,110px) 104px } }
   .icta { margin: 40px auto; max-width: 460px; padding: 24px; border: 1px dashed var(--line); border-radius: 10px; color: var(--mut); display: flex; flex-direction: column; gap: 12px; align-items: flex-start; line-height: 1.55 }
   .icta b { color: var(--fg); font-size: 15px }
   /* GitHub view */
@@ -244,17 +271,27 @@
         <div>No repositories yet.</div>
         <button class="btn primary" id="add2">Add repository…</button>
       </div>
+      <!-- Jira: what's assigned to you, under your repositories -->
+      <div class="hsec">
+        <h2>My issues <span id="icount"></span></h2>
+        <span class="sp"></span>
+        <input id="ifilter" placeholder="Filter issues" autocomplete="off" spellcheck="false" hidden>
+        <button class="btn" id="ireload" title="Reload from Jira" hidden>↻ Reload</button>
+      </div>
+      <div id="ilist"></div>
     </div>
   </section>
   <section class="view" id="vJira" hidden>
     <div class="vbar">
-      <h2>My issues <span id="icount"></span></h2>
+      <h2>Backlog</h2>
+      <select id="bselect" title="Board" hidden></select>
       <span class="mut" id="isite"></span>
       <span class="sp"></span>
-      <input id="ifilter" placeholder="Filter issues" autocomplete="off" spellcheck="false" hidden>
-      <button class="btn" id="ireload" title="Reload from Jira" hidden>↻ Reload</button>
+      <label class="chk" id="bminew" hidden><input type="checkbox" id="bmine"> Only my issues</label>
+      <input id="bfilter" placeholder="Filter tickets" autocomplete="off" spellcheck="false" hidden>
+      <button class="btn" id="breload" title="Reload from Jira" hidden>↻ Reload</button>
     </div>
-    <div class="vbody" id="ilist"></div>
+    <div class="vbody" id="blist"></div>
   </section>
   <section class="view" id="vGithub" hidden>
     <div class="vbar">

@@ -112,8 +112,8 @@ npm run shortcut     # adds "git-graph" to the Start menu (remove: scripts\insta
 ```
 
 **Home**
-- Left: the views. **Home** (your repositories), then one per integration: **Jira** (My issues)
-  and **GitHub** (your GitHub repositories). The last one shown is remembered; **/** filters
+- Left: the views. **Home** (your repositories and, with Jira connected, My issues), then one per
+  integration: **Jira** (a board's sprints and backlog) and **GitHub** (your GitHub repositories). The last one shown is remembered; **/** filters
   the view you're on.
 - The **Home** view: one card per repository with its branch, ↓ behind / ↑ ahead,
   uncommitted changes, stashes, merge/rebase in progress and conflicts, the last commit and when
@@ -155,10 +155,16 @@ npm run shortcut     # adds "git-graph" to the Start menu (remove: scripts\insta
     limit; default 60); the default branch to start from (default `dev`). Live example.
     Default template `{key}-{Summary}` → `CPQ-571-Display-Cost-Price-and-Sell-Price-on-Quote-Items`.
     Accents are dropped; spaces and characters git refuses become `-`.
-- **Jira view** (My issues; shows Connect Jira until connected): open issues assigned to you
+- **My issues** (Home view, under the repositories): open issues assigned to you
   (`assignee = currentUser() AND statusCategory != Done`), grouped In progress / To do, newest
   update first, with type, priority, status, parent. Filter box, ↻ reloads (otherwise cached a
   minute). "⑂ cpq2" shows where the issue's branch is checked out. The key opens it in Jira.
+- **Jira view**: the backlog of a board (picker; remembered, first time the scrum board of the
+  project your issues are in). Active sprints (open), future sprints (folded; click a header to
+  open), then the **Backlog**: dates, goal, a done / in progress bar per sprint, and every ticket
+  with type, status, priority, assignee and Start work. **Only my issues** and a filter (key,
+  summary, status, assignee). Kanban boards show just their backlog. Jira Software Agile API
+  (`/rest/agile/1.0/board…`), same API token; cached a minute, ↻ reloads.
 - **Start work** (click an issue): pick the Home repository (remembers the last one per Jira
   project).
   - **Branches for KEY**: the repository's branches whose name has the issue key (local and
