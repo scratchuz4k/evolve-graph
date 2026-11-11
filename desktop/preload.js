@@ -59,6 +59,10 @@ contextBridge.exposeInMainWorld('homeApi', {
   clonePickParent: start => ipcRenderer.invoke('clone:pickParent', start),
   clone: opts => ipcRenderer.invoke('clone:run', opts),
   onCloneProgress: cb => ipcRenderer.on('clone:progress', (_, text) => cb(text)),
+  // setup checks (bottom bar): git / Python / WSL; the bar's height keeps repo views above it
+  envCheck: fresh => ipcRenderer.invoke('env:check', !!fresh),
+  envSeen: key => ipcRenderer.invoke('env:seen', key),
+  envInset: px => ipcRenderer.invoke('env:inset', px),
 });
 
 // GitHub pull requests in repo views (branch badges, Create pull request); main.js refuses Home

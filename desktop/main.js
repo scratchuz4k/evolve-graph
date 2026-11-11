@@ -19,6 +19,7 @@ const github = require('./github');
 const jira = require('./jira');
 const setupOpen = require('./launch');
 const { legacyDecryptor } = require('./legacy-token');
+const envcheck = require('./envcheck');
 
 const IS_WIN = process.platform === 'win32';
 const IS_MAC = process.platform === 'darwin';
@@ -310,7 +311,9 @@ function closeRepoView(W, R) {
 function layout(W) {
   if (W.win.isDestroyed()) return;
   const { width, height } = W.win.getContentBounds();
-  for (const r of W.repos) r.view.setBounds({ x: 0, y: 0, width, height });
+  // Home's bottom bar (and its setup panel when open) stays visible under the repository views
+  const h = Math.max(0, height - (W.inset || 0));
+  for (const r of W.repos) r.view.setBounds({ x: 0, y: 0, width, height: h });
 }
 
 function showStart(R, query = {}) {
@@ -455,6 +458,29 @@ ipcMain.handle('gg:restartServer', e => {
   return true;
 });
 ipcMain.on('gg:report', () => { /* branch/merge state: Home reads status itself */ });
+
+// ------------------------------------------------------------------ setup checks (Home's bottom bar)
+
+let envCache = null; // {needKey, at, promise}: re-probed when Home's sides change, on Re-check, or after 10 minutes
+function envChecks(fresh) {
+  const need = envcheck.needs(state.workspace.map(locate));
+  const needKey = JSON.stringify(need);
+  if (!fresh && envCache && envCache.needKey === needKey && Date.now() - envCache.at < 600000) return envCache.promise;
+  const promise = envcheck.probe({ python: IS_WIN ? WIN_PYTHON : 'python3', distros: need.distros }).then(p => {
+    const checks = envcheck.buildChecks(p, need);
+    return { checks, ...envcheck.summarize(checks), version: app.getVersion() };
+  });
+  envCache = { needKey, at: Date.now(), promise };
+  promise.catch(() => { if (envCache && envCache.promise === promise) envCache = null; });
+  return promise;
+}
+ipcMain.handle('env:check', async (e, fresh) => (homeOf(e) ? { ...(await envChecks(!!fresh)), seen: state.envSeen || '' } : null));
+// the problems the user has already seen: the panel opens by itself only when they change
+ipcMain.handle('env:seen', (e, key) => { if (homeOf(e) && typeof key === 'string') { state.envSeen = key.slice(0, 2000); saveState(); } });
+ipcMain.handle('env:inset', (e, px) => {
+  const W = homeOf(e);
+  if (W) { W.inset = Math.max(0, Math.min(4000, Math.round(+px || 0))); layout(W); }
+});
 
 // from Home
 const entry = p => ({ path: p, title: path.basename(p) || p, side: locate(p).side });
@@ -1103,7 +1129,22 @@ async function smokeRun(W) {
   }
   const cards = await W.win.webContents.executeJavaScript(
     `[...document.querySelectorAll('.card')].map(c => c.innerText.replace(/\\s+/g, ' ').trim().slice(0, 160))`);
-  lines.push(`SMOKE HOME ${cards.length} cards`, ...cards.map(c => '  ' + c));  // the Integrations and Clone dialogs open and close without errors
+  lines.push(`SMOKE HOME ${cards.length} cards`, ...cards.map(c => '  ' + c));
+  // the bottom bar's setup checks: wait for them, report, screenshot with the panel open
+  let envBar = '';
+  for (let i = 0; i < 150 && (!envBar || envBar === 'Checking setup…'); i++) {
+    envBar = await W.win.webContents.executeJavaScript(`document.getElementById('envTxt').innerText`);
+    if (envBar === 'Checking setup…') await sleep(200);
+  }
+  const envPanel = await W.win.webContents.executeJavaScript(`({ open: !document.getElementById('envPanel').hidden, rows: document.querySelectorAll('#envList .erow').length,
+    bad: document.querySelectorAll('#envList .erow.e-bad').length })`);
+  lines.push(`SMOKE ENV bar="${envBar.replace(/s+/g, ' ')}" panel=${envPanel.open ? 'open' : 'closed'} rows=${envPanel.rows} bad=${envPanel.bad} inset=${W.inset || 0}`);
+  if (process.env.GG_SMOKE_SHOT) {
+    if (!envPanel.open) await W.win.webContents.executeJavaScript(`document.getElementById('envBtn').click()`);
+    await sleep(300);
+    await saveShot(W.win.webContents, 'home-env.png', lines);
+    if (!envPanel.open) await W.win.webContents.executeJavaScript(`document.getElementById('envBtn').click()`);
+  }  // the Integrations and Clone dialogs open and close without errors
   const dlg = await W.win.webContents.executeJavaScript(`(async () => {
     const wait = ms => new Promise(r => setTimeout(r, ms));
     document.getElementById('intBtn').click(); await wait(500);
@@ -1337,6 +1378,10 @@ async function smokeRun(W) {
     lines.push(`SMOKE ${R.errors.length || !pg.drawerOk ? 'FAIL' : 'OK'} [${p}] side=${locate(p).side} rows=${pg.rows} sidebar=${pg.side} homeButton=${pg.home} drawer: ${pg.drawer}`,
       ...R.errors.map(m => 'SMOKE ERROR ' + m));
     showHome(W);
+  }
+  if (W.repos.length) {
+    const vb = W.repos[0].view.getBounds(), cb = W.win.getContentBounds();
+    lines.push(`SMOKE LAYOUT view=${vb.height} content=${cb.height} inset=${W.inset || 0} ${vb.height === cb.height - (W.inset || 0) ? 'OK' : 'FAIL'}`);
   }
   if (W.homeErrors.length) { failed = true; lines.push(...W.homeErrors.map(m => 'SMOKE HOME ERROR ' + m)); }
   console.log(lines.join('\n'));

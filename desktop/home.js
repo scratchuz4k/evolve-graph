@@ -26,6 +26,7 @@ async function refresh() {
   if (loading) return;
   loading = true;
   loadIssues(); // cached for a minute in main; ↻ reloads
+  loadEnv();    // cached in main until Home's repositories change sides (or 10 minutes)
   try {
     repos = await api.list();
     render();
@@ -123,6 +124,7 @@ document.addEventListener('mousedown', e => { if (!e.target.closest('#menu') && 
 document.addEventListener('keydown', e => {
   if (e.key === 'Escape') {
     if (!$('dlg').hidden) { closeDialog(); return; }
+    if (!$('envPanel').hidden) { setEnvOpen(false); return; }
     $('menu').hidden = true;
     const a = document.activeElement;
     if (a && ['filter', 'ifilter', 'gfilter'].includes(a.id)) { a.value = ''; a.dispatchEvent(new Event('input')); a.blur(); }
@@ -1184,6 +1186,59 @@ $('intBtn').addEventListener('click', () => openIntegrations());
 $('filter').addEventListener('input', render);
 $('add').addEventListener('click', add);
 $('add2').addEventListener('click', add);
+// ------------------------------------------------------------------ setup checks (bottom bar)
+// git / Python / WSL as this computer has them. The panel opens by itself when something needed
+// is missing, once per set of problems (closing it marks them seen); the bar's button toggles it.
+let ENV = null;
+function renderEnv() {
+  const b = $('envBtn');
+  if (!ENV) { b.className = ''; $('envTxt').textContent = 'Checking setup…'; return; }
+  if (ENV.error) {
+    b.className = 'e-bad';
+    $('envTxt').textContent = 'Setup check failed';
+    $('envSum').textContent = ENV.error;
+    $('envList').innerHTML = '';
+    return;
+  }
+  const n = ENV.count, opt = ENV.checks.filter(c => !c.required && !c.ok).length;
+  b.className = n ? 'e-bad' : 'e-ok';
+  $('envTxt').innerHTML = n ? `<span class="n">${n}</span>setup ${n === 1 ? 'problem' : 'problems'}` : 'Setup OK';
+  $('footVer').textContent = ENV.version ? 'evolve-graph ' + ENV.version : '';
+  $('envSum').textContent = n ? `${n} needed ${n === 1 ? 'thing is' : 'things are'} missing.`
+    : opt ? `Everything needed is here (${opt} optional missing).` : 'Everything evolve-graph needs is here.';
+  $('envList').innerHTML = ENV.checks.map(c => {
+    const cls = c.ok ? 'e-ok' : c.required ? 'e-bad' : 'e-opt';
+    const fix = !c.ok && (c.fix || c.link)
+      ? `<span class="fix">${esc(c.fix)}${c.link ? ` <a href="${esc(c.link)}" target="_blank">${esc(c.link.replace(/^https:\/\//, ''))}</a>` : ''}</span>` : '';
+    return `<div class="erow ${cls}"><span class="ic">${c.ok ? '✓' : c.required ? '✕' : '!'}</span>`
+      + `<span class="et">${esc(c.title)}${c.required ? '' : '<span class="tag">optional</span>'}</span><span>${esc(c.detail)}</span>${fix}</div>`;
+  }).join('');
+}
+function setEnvOpen(open) {
+  $('envPanel').hidden = !open;
+  $('envBtn').setAttribute('aria-expanded', String(open));
+  // closing marks these problems seen: the panel won't open by itself again until they change
+  if (!open && ENV && !ENV.error && ENV.count && ENV.seen !== ENV.key) { ENV.seen = ENV.key; api.envSeen(ENV.key); }
+}
+async function loadEnv(fresh) {
+  if (loadEnv.busy) return;
+  loadEnv.busy = true;
+  $('envRe').disabled = true;
+  if (fresh) $('envSum').textContent = 'Checking…';
+  try { ENV = await api.envCheck(fresh); } catch (e) { ENV = { error: String(e.message || e) }; }
+  finally { loadEnv.busy = false; $('envRe').disabled = false; }
+  if (!ENV) return;
+  renderEnv();
+  if (ENV.error) return;
+  if (!ENV.count && ENV.seen) { ENV.seen = ''; api.envSeen(''); } // all fixed: a problem coming back shows again
+  if (ENV.count && ENV.key !== ENV.seen && $('envPanel').hidden) setEnvOpen(true);
+}
+$('envBtn').addEventListener('click', () => setEnvOpen($('envPanel').hidden));
+$('envX').addEventListener('click', () => setEnvOpen(false));
+$('envRe').addEventListener('click', () => loadEnv(true));
+// main keeps repository views above the bar (and the panel while it's open)
+new ResizeObserver(() => api.envInset(Math.ceil($('bottom').getBoundingClientRect().height))).observe($('bottom'));
+
 api.onRefresh(refresh);
 setView(VIEW);
 // keep the cards current while Home is the thing being looked at

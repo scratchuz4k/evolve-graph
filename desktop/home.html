@@ -311,7 +311,33 @@
   .irow .spin { align-self: center }
   label.chk { display: inline-flex; align-items: center; gap: 6px; font-size: 12px; color: var(--mut) }
   label.chk input { width: auto }
-  #toast { position: fixed; bottom: 16px; left: 50%; transform: translateX(-50%); background: var(--panel); border: 1px solid var(--line); padding: 8px 14px; border-radius: 6px; display: none; z-index: 9 }
+  #toast { position: fixed; bottom: 40px; left: 50%; transform: translateX(-50%); background: var(--panel); border: 1px solid var(--line); padding: 8px 14px; border-radius: 6px; display: none; z-index: 9 }
+  /* bottom: setup checks (git / Python / WSL). Main keeps repository views above #bottom. */
+  #bottom { flex: none; display: flex; flex-direction: column; position: relative; z-index: 5 }
+  #envPanel { max-height: min(60vh, 420px); overflow: auto; border-top: 1px solid var(--line); background: var(--panel); padding: 10px 16px 12px }
+  .ephead { display: flex; align-items: center; gap: 10px; margin-bottom: 6px }
+  .ephead .sp { flex: 1 }
+  .ephead .x { background: none; border: 0; color: var(--mut); font-size: 18px; line-height: 1; cursor: pointer; padding: 2px 6px; border-radius: 4px }
+  .ephead .x:hover { background: var(--hov); color: var(--fg) }
+  .erow { display: grid; grid-template-columns: 18px 240px 1fr; gap: 2px 10px; padding: 7px 0; border-top: 1px solid var(--line); align-items: baseline }
+  .erow:first-of-type { border-top: 0 }
+  .erow .ic { font-weight: 700; text-align: center }
+  .erow.e-ok .ic { color: var(--add) }
+  .erow.e-bad .ic { color: var(--del) }
+  .erow.e-opt .ic { color: var(--warn) }
+  .erow .et { font-weight: 600 }
+  .erow .tag { font-size: 10px; font-weight: 600; text-transform: uppercase; letter-spacing: .04em; color: var(--mut); margin-left: 6px }
+  .erow .fix { grid-column: 3; font-size: 12px; color: var(--mut) }
+  .erow .fix a { color: var(--acc) }
+  #foot { display: flex; align-items: center; gap: 12px; height: 26px; padding: 0 8px; border-top: 1px solid var(--line); background: var(--panel); font-size: 12px; color: var(--mut) }
+  #foot .sp { flex: 1 }
+  #envBtn { display: inline-flex; align-items: center; gap: 6px; height: 20px; padding: 0 8px; border: 0; border-radius: 4px; background: none; color: inherit; font: inherit; cursor: pointer }
+  #envBtn:hover, #envBtn[aria-expanded="true"] { background: var(--hov); color: var(--fg) }
+  #envBtn .dot { width: 8px; height: 8px; border-radius: 50%; background: var(--mut) }
+  #envBtn.e-ok .dot { background: var(--add) }
+  #envBtn.e-bad { color: var(--warn) }
+  #envBtn.e-bad .dot { background: var(--warn) }
+  #envBtn .n { display: inline-block; margin-right: 6px; min-width: 16px; padding: 0 5px; border-radius: 8px; background: var(--warn); color: #1b1d23; font-size: 11px; font-weight: 700; text-align: center }
 </style>
 </head>
 <body>
@@ -376,6 +402,19 @@
     <div class="vbody"><div id="gprs"></div><div id="glist"></div></div>
   </section>
 </main>
+<div id="bottom">
+  <div id="envPanel" hidden role="region" aria-label="Setup checks">
+    <div class="ephead"><b>Setup checks</b><span class="mut" id="envSum"></span><span class="sp"></span>
+      <button class="btn" id="envRe" title="Run the checks again (e.g. after installing something)">↻ Re-check</button>
+      <button class="x" id="envX" title="Close (Esc)" aria-label="Close">×</button></div>
+    <div id="envList"></div>
+  </div>
+  <footer id="foot">
+    <button id="envBtn" aria-expanded="false" aria-controls="envPanel" title="What evolve-graph needs on this computer: git, Python, WSL"><span class="dot"></span><span id="envTxt">Checking setup…</span></button>
+    <span class="sp"></span>
+    <span id="footVer"></span>
+  </footer>
+</div>
 <div class="menu" id="menu" hidden></div>
 <div id="dlg" hidden><div class="dbox" role="dialog" aria-modal="true"></div></div>
 <div id="toast"></div>

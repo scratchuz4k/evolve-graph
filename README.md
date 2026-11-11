@@ -151,6 +151,22 @@ npm run shortcut     # adds "evolve-graph" to the Start menu (remove: scripts\in
 - Card status comes from one-shot `server.py --status` runs (one process per WSL distro / one on
   Windows), so Home doesn't keep servers running.
 
+**Setup checks (bottom bar)**
+- A bar along the bottom of the window (Home and repositories) says **Setup OK** or how many
+  things evolve-graph needs are missing (**2 setup problems**). Click it to show or hide the
+  **Setup checks** panel: each tool, its version or what's wrong, and how to fix it (with a
+  download link). **↻ Re-check** after installing something; Esc or **×** closes it.
+- Checked: Git for Windows; Python 3.8+ on Windows (also catches the Microsoft Store `python`
+  shortcut that isn't a real Python; honours `GG_PYTHON`); for each WSL distro holding a repository
+  on Home, that the distro exists and has `git` and `python3` 3.8+. Shown but not counted
+  (optional): Git Credential Manager, and WSL when no repository is in WSL. Python on Windows
+  becomes optional once every repository on Home is in WSL.
+- The panel opens by itself when something needed is missing, once per set of problems: after
+  you close it, it stays closed until a different problem shows up. While it's open, repository
+  views shrink to stay above it.
+- Results are cached until the repositories on Home change side (Windows / which WSL distro), or
+  for 10 minutes.
+
 **Integrations and Clone**
 - **Integrations** (Home header): one tab per integration (green dot = connected).
 - **GitHub** tab, three ways to connect:
@@ -399,7 +415,7 @@ desktop/start.*    welcome / loading / error screen
 desktop/build/icon.ico
 desktop/scripts/install-shortcut.ps1
 scripts/make_icons.py   renders PNG + ICO icons (npm run icons)
-tests/             test_server.py (unittest); layout, conflict, github, github-pulls, github-ci, legacy-token, jira, open .test.js (node:test)
+tests/             test_server.py (unittest); layout, conflict, github, github-pulls, github-ci, legacy-token, envcheck, jira, open .test.js (node:test)
 ```
 
 ## API
