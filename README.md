@@ -225,6 +225,20 @@ npm run shortcut     # adds "evolve-graph" to the Start menu (remove: scripts\in
   variables: it's never on a command line or written into the new repo. Later fetch/push use
   your normal git credentials (Git Credential Manager) as before.
 
+**GitHub checks**
+- In a repository whose remote (`origin`, else the first one) is on GitHub, with GitHub
+  connected, a dot shows each commit's CI status: green passed, red failed, yellow running, grey
+  skipped / neutral. On the newest 50 commits, on every branch in the sidebar (its tip) and on any
+  commit you open in the drawer; not on the rest of the history.
+- It merges GitHub Actions and other check runs with the older commit statuses (CircleCI,
+  Jenkins, Vercel…): one failing check makes the commit red.
+- Hover a dot (click to keep it open) for its checks, failing ones first, with their state, how
+  long they took (or have been running) and a link to the run / logs that opens in your browser.
+  The commit drawer lists the same checks under the author.
+- Finished results are kept for the session; running ones are asked again about every 45 s
+  while the window is visible. Other repositories, or GitHub not connected: nothing shows and
+  nothing is asked. The token stays in the main process.
+
 **Opening repositories**
 - Each opened repository gets its own server, started next to the files:
   `\\wsl.localhost\<distro>\…` → `wsl.exe -d <distro> -- python3 server.py`, a drive path like
@@ -281,7 +295,7 @@ installed window still needs the server running; the Electron app doesn't.
 npm test             # both suites
 npm run test:py      # API tests against throwaway repos, in WSL
 npm run test:py:win  # the same tests with Windows Python + Git for Windows
-npm run test:js      # graph layout, conflict parser, GitHub sign-in and pull requests, Jira (faked network) tests
+npm run test:js      # graph layout, conflict parser, GitHub sign-in, pull requests and CI status, Jira (faked network) tests
 ```
 
 ## Layout
@@ -294,18 +308,19 @@ web/style.css      styles, dark default + light via prefers-color-scheme
 web/app.js         UI: virtualized commit list, sidebar, commit drawer, diff view, search, pull request badges + drawer
 web/layout.js      lane algorithm (pure function, unit tested)
 web/conflict.js    conflict-marker parser for the conflict editor (unit tested)
+web/ci.js          GitHub CI status dots, check list popover and drawer section (desktop app only)
 web/sw.js          service worker for the browser install (not used in Electron)
 web/manifest.webmanifest, web/icon*.{svg,png}   icon: a seedling growing out of two commits
 desktop/main.js    Electron main: windows, Home, repo views (one server each), status runs, menu
-desktop/preload.js window.gitGraph (all pages), window.homeApi (Home only) and window.pullRequests (repo views) bridges
+desktop/preload.js window.gitGraph (all pages), window.pullRequests and window.gitGraphCi (repository views) and window.homeApi (Home only) bridges
 desktop/home.*     Home: views (repository cards, Jira issues + Start work, GitHub repositories and pull requests), add / remove / reorder, Integrations, Clone
-desktop/github.js  GitHub: device-flow sign-in, git's login, who am I, list repositories, pull requests: branch matching, create, search (main process only)
+desktop/github.js  GitHub: device-flow sign-in, git's login, who am I, list repositories, pull requests: branch matching, create, search; commit checks (main process only)
 desktop/jira.js    Jira Cloud: who am I, my open issues, branch names from a template (main process only)
 desktop/start.*    welcome / loading / error screen
 desktop/build/icon.ico
 desktop/scripts/install-shortcut.ps1
 scripts/make_icons.py   renders PNG + ICO icons (npm run icons)
-tests/             test_server.py (unittest); layout, conflict, github, github-pulls, jira .test.js (node:test)
+tests/             test_server.py (unittest); layout, conflict, github, github-pulls, github-ci, jira .test.js (node:test)
 ```
 
 ## API

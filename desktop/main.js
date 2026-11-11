@@ -576,6 +576,38 @@ ipcMain.handle('int:github:repos', async (e, fresh) => {
   }
 });
 
+// ------------------------------------------------------------------ CI status (repository views)
+
+/*
+ * A repository view asks for its commits' GitHub checks: only when GitHub is connected and the
+ * repository's remote (origin, else the first) is on GitHub; otherwise nothing is asked.
+ */
+const ciResults = github.ciCache();
+const ciRepos = new Map(); // repository path (lower case) -> {at, p: Promise<{owner, name} | null>}
+function ciRepoFor(repo) {
+  const k = repo.toLowerCase(), c = ciRepos.get(k);
+  if (c && Date.now() - c.at < 600000) return c.p;
+  const p = runStatus([repo]).then(([s]) => (s && s.ok ? github.ciRemoteRepo(s.remote) : null), () => null);
+  ciRepos.set(k, { at: Date.now(), p });
+  return p;
+}
+ipcMain.handle('ci:status', async (e, shas) => {
+  const R = senderRepo(e);
+  if (!R || !Array.isArray(shas)) return null;
+  shas = [...new Set(shas.filter(h => typeof h === 'string' && /^[0-9a-f]{40}$/.test(h)))].slice(0, 150);
+  let token = null;
+  try { token = await githubToken(); } catch { /* git's login is gone: same as not connected */ }
+  if (!token) return { ok: false, off: 'github' };
+  const repo = await ciRepoFor(R.repo);
+  if (!repo) return { ok: false, off: 'remote' };
+  try {
+    return { ok: true, repo: `${repo.owner}/${repo.name}`, results: await ciResults.get(token, repo, shas) };
+  } catch (err) {
+    gitTokenCache = null; // git's login may have been renewed: read it again next time
+    return { ok: false, error: err.message };
+  }
+});
+
 // ------------------------------------------------------------------ Jira (Cloud: email + API token)
 
 /*

@@ -11,6 +11,11 @@ contextBridge.exposeInMainWorld('gitGraph', {
   report: info => ipcRenderer.send('gg:report', info),
 });
 
+// Repository views: GitHub checks for commits ({ok, repo, results: {sha: {state, checks}}} or {off})
+contextBridge.exposeInMainWorld('gitGraphCi', {
+  status: shas => ipcRenderer.invoke('ci:status', shas),
+});
+
 // Home screen only (main.js refuses these from repo pages)
 contextBridge.exposeInMainWorld('homeApi', {
   list: () => ipcRenderer.invoke('home:list'),
