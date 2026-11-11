@@ -37,17 +37,21 @@ body.pinned.drawer { grid-template-columns: var(--sw) minmax(0,1fr) var(--dwr) }
 body.resizing, body.resizing * { cursor: col-resize !important; user-select: none }
 
 /* header */
-header { grid-area: top; display: flex; align-items: center; gap: 12px; padding: 0 12px; border-bottom: 1px solid var(--line); background: var(--panel) }
+/* three parts: repo on the left, Fetch / Pull / Push centered, count + search on the right */
+header { grid-area: top; display: grid; grid-template-columns: minmax(0,1fr) auto minmax(0,1fr); align-items: center; gap: 12px; padding: 0 12px; border-bottom: 1px solid var(--line); background: var(--panel) }
+.hl, .hr { display: flex; align-items: center; gap: 12px; min-width: 0 }
+.hr { justify-content: flex-end }
 .repo { display: flex; align-items: center; gap: 8px; min-width: 0; font-size: 14px }
-.repo b { white-space: nowrap }
-.pill { padding: 1px 8px; border-radius: 10px; background: var(--btn); color: var(--mut); font-size: 12px; white-space: nowrap }
-#count { margin-left: auto; white-space: nowrap } /* count + search sit at the right end */
-.search { flex: 1; display: flex; align-items: center; gap: 8px; max-width: 520px }
+.repo b { white-space: nowrap; overflow: hidden; text-overflow: ellipsis }
+#count { white-space: nowrap }
+.search { flex: 0 1 260px; position: relative; display: flex; align-items: center; min-width: 120px; transition: flex-basis .15s ease }
+.search:focus-within { flex-basis: 380px } /* a bit wider while typing */
+.search input:not(:placeholder-shown) { padding-right: 76px } /* room for the match count inside the box */
 input, textarea { width: 100%; background: var(--bg); color: var(--fg); border: 1px solid var(--line); border-radius: 6px; padding: 5px 9px; font: inherit; outline: none }
 input:focus, textarea:focus { border-color: var(--acc) }
 textarea { resize: vertical; min-height: 64px; line-height: 1.45 }
 input[type=checkbox] { width: auto; margin: 0; accent-color: var(--acc) }
-#qn { color: var(--mut); font-size: 12px; white-space: nowrap; min-width: 54px }
+#qn { position: absolute; right: 9px; top: 50%; transform: translateY(-50%); color: var(--mut); font-size: 12px; white-space: nowrap; pointer-events: none }
 .btn { background: var(--btn); color: var(--fg); border: 1px solid var(--line); border-radius: 6px; padding: 4px 10px; font: inherit; cursor: pointer }
 .btn:hover:not(:disabled) { border-color: var(--acc) }
 .btn:disabled { opacity: .5; cursor: default }
@@ -70,27 +74,22 @@ input[type=checkbox] { width: auto; margin: 0; accent-color: var(--acc) }
 .menu[hidden] { display: none }
 .menu button { display: block; width: 100%; padding: 6px 10px 6px 24px; text-align: left; background: none; border: 0; border-radius: 4px; color: var(--fg); font: inherit; cursor: pointer; position: relative }
 .menu button:hover { background: var(--hov) }
-.menu button.on::before { content: '✓'; position: absolute; left: 8px; color: var(--acc) }
+.menu button.on::before { content: 'âœ“'; position: absolute; left: 8px; color: var(--acc) }
 .menu button:disabled { color: var(--mut); cursor: default; background: none }
 .menu button.danger:not(:disabled) { color: var(--del) }
 .btn.primary.danger { background: var(--del); border-color: var(--del) }
 /* drag a branch onto another */
 .sb-item[draggable="true"] { cursor: grab }
 .sb-item.dragging { opacity: .45 }
-.sb-item.drop, .pillbtn.drop { background: var(--sel); outline: 1px dashed var(--acc); outline-offset: -1px }
+.sb-item.drop { background: var(--sel); outline: 1px dashed var(--acc); outline-offset: -1px }
 .menu button.on:disabled { color: var(--fg) }
 .menu .msep { height: 1px; margin: 4px 6px; background: var(--line) }
 /* right-click / branch switcher menu */
 .menu.ctx { position: fixed; top: 0; left: 0; z-index: 30; max-width: 420px; max-height: 60vh; overflow-y: auto }
 .menu.ctx button { white-space: nowrap; overflow: hidden; text-overflow: ellipsis }
-.pillbtn { border: 1px solid transparent; font: inherit; font-size: 12px; cursor: pointer; max-width: 340px; overflow: hidden; text-overflow: ellipsis }
-.pillbtn::after { content: ' ▾'; font-size: 9px }
-.pillbtn:hover:not(:disabled) { border-color: var(--acc); color: var(--fg) }
-.pillbtn:disabled { cursor: default }
 .homebtn { padding: 4px 7px; display: inline-flex; align-items: center; margin-left: -4px }
 .homebtn .ic { width: 16px; height: 16px }
 .homebtn:not([hidden]) + .homebtn { margin-left: -8px } /* Home and Refresh sit together */
-.pill.op { color: #e2b340; border-color: color-mix(in srgb, #e2b340 50%, transparent) }
 
 /* merge / rebase in progress */
 .opbar { margin: 10px 16px 4px; padding: 10px 12px; display: flex; flex-direction: column; gap: 4px; border: 1px solid color-mix(in srgb, #e2b340 55%, transparent); border-radius: 6px; background: color-mix(in srgb, #e2b340 9%, transparent) }

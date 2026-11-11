@@ -761,23 +761,11 @@ function showMenu(x, y, items) {
 }
 const hideMenu = () => { $('#ctx').hidden = true; };
 
-function branchMenu() {
-  const b = $('#branch').getBoundingClientRect();
-  const locals = S.refs.filter(r => r.type === 'branch').sort((a, c) => (c.current ? 1 : 0) - (a.current ? 1 : 0));
-  const cur = locals.find(r => r.current);
-  const items = [{ label: 'New branch…', action: () => doCreateBranch(null, cur ? cur.short : 'HEAD') }, { sep: true }];
-  items.push(...locals.map(r => ({ label: r.short, on: r.current, disabled: r.current, action: () => doCheckout({ branch: r.name }) })));
-  if (!locals.length) items.push({ label: 'No local branches', disabled: true });
-  items.push({ sep: true }, { label: 'Remote branches are in the sidebar (double-click to check out)', disabled: true });
-  showMenu(b.left, b.bottom + 4, items);
-}
-
 function renderActions() {
   const st = S.state, box = $('#actions');
   box.hidden = !st || st.readOnly;
   if (box.hidden) return;
   const cur = S.refs.find(r => r.type === 'branch' && r.current);
-  $('#branch').disabled = !!S.busy || !!st.readOnly;
   const busy = S.busy, label = { fetch: 'Fetching…', pull: 'Pulling…', push: 'Pushing…' };
   for (const id of ['fetch', 'pull', 'push']) {
     const b = $('#' + id);
@@ -997,9 +985,7 @@ function renderSidebar() {
 function renderHeader() {
   const st = S.state;
   $('#repo').textContent = st.repo;
-  $('#repo').title = st.path;
-  $('#branch').textContent = (st.branch || (st.head ? 'detached @ ' + st.head.slice(0, 7) : 'no commits')) + (st.op ? ` · ${st.op}` : '');
-  $('#branch').classList.toggle('op', !!st.op);
+  $('#repo').title = st.path + '\n' + (st.branch || (st.head ? 'detached @ ' + st.head.slice(0, 7) : 'no commits')) + (st.op ? ` · ${st.op} in progress` : '');
   document.title = st.repo + ' · git-graph';
 }
 
@@ -1256,7 +1242,6 @@ function dropActions(src, dst) {
   }];
 }
 const dropTarget = e => {
-  if (e.target.closest('#branch')) return S.refs.find(r => r.type === 'branch' && r.current);
   const it = e.target.closest('.sb-item[data-kind="branch"]');
   return it && findRef('branch', it.dataset.name);
 };
@@ -1276,31 +1261,25 @@ $('#side').addEventListener('dragstart', e => {
   e.dataTransfer.setData('text/plain', r.name);
   e.target.closest('.sb-item').classList.add('dragging');
 });
-for (const el of [$('#side'), $('#branch')]) {
-  el.addEventListener('dragover', e => {
-    const t = drag && dropTarget(e);
-    if (!t || (drag.type === 'branch' && t.name === drag.name)) return; // not a target: no drop cursor
-    e.preventDefault();
-    e.dataTransfer.dropEffect = 'move';
-    const box = e.target.closest('#branch') || e.target.closest('.sb-item');
-    if (!box.classList.contains('drop')) { clearDropMarks(); box.classList.add('drop'); }
-  });
-  el.addEventListener('drop', e => {
-    const src = drag, t = src && dropTarget(e);
-    endDrag();
-    if (!t || (src.type === 'branch' && t.name === src.name)) return;
-    e.preventDefault();
-    showMenu(e.clientX, e.clientY, dropActions(src, t));
-  });
-}
+$('#side').addEventListener('dragover', e => {
+  const t = drag && dropTarget(e);
+  if (!t || (drag.type === 'branch' && t.name === drag.name)) return; // not a target: no drop cursor
+  e.preventDefault();
+  e.dataTransfer.dropEffect = 'move';
+  const box = e.target.closest('.sb-item');
+  if (!box.classList.contains('drop')) { clearDropMarks(); box.classList.add('drop'); }
+});
+$('#side').addEventListener('drop', e => {
+  const src = drag, t = src && dropTarget(e);
+  endDrag();
+  if (!t || (src.type === 'branch' && t.name === src.name)) return;
+  e.preventDefault();
+  showMenu(e.clientX, e.clientY, dropActions(src, t));
+});
 $('#side').addEventListener('dragleave', e => { if (!e.relatedTarget || !$('#side').contains(e.relatedTarget)) clearDropMarks(); });
 document.addEventListener('dragend', endDrag);
 
-$('#branch').addEventListener('click', e => {
-  e.stopPropagation();
-  if (S.state && !S.state.readOnly && !S.busy) $('#ctx').hidden ? branchMenu() : hideMenu();
-});
-document.addEventListener('mousedown', e => { if (!e.target.closest('#ctx') && e.target.id !== 'branch') hideMenu(); });
+document.addEventListener('mousedown', e => { if (!e.target.closest('#ctx')) hideMenu(); });
 addEventListener('blur', hideMenu);
 $('#vp').addEventListener('scroll', hideMenu);
 $('#side').addEventListener('scroll', hideMenu);
