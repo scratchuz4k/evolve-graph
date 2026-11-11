@@ -136,14 +136,18 @@
   .tag.on { color: var(--add); border-color: color-mix(in srgb, var(--add) 50%, transparent) }
   /* ticket drawer */
   .dbox.ticket { width: min(720px, 100%) }
-  .dbox .dhead .itype { flex: none }
+  .ticon { display: inline-flex; width: 16px; height: 16px; flex: none; vertical-align: middle }
+  .ticon svg { width: 16px; height: 16px }
   .tkey { font: 600 13px ui-monospace, "Cascadia Code", Consolas, monospace; color: var(--acc); text-decoration: none }
   .tkey:hover { text-decoration: underline }
   .tsum { margin: 0; font-size: 18px; line-height: 1.35; font-weight: 600 }
-  .tmeta { display: grid; grid-template-columns: 110px minmax(0,1fr); gap: 8px 14px; align-items: center; font-size: 13px; padding: 12px 14px; border: 1px solid var(--line); border-radius: 8px; background: var(--bg) }
-  .tmeta .mk { font-size: 11px; text-transform: uppercase; letter-spacing: .05em; color: var(--mut); font-weight: 600 }
-  .tmeta .mv { min-width: 0; display: flex; align-items: center; gap: 7px; flex-wrap: wrap }
-  .tmeta .iav { margin-right: 0 }
+  .thead { display: flex; align-items: center; gap: 10px; min-width: 0; margin-left: 6px; font-size: 12.5px; white-space: nowrap; overflow: hidden }
+  .thp b { font-weight: 700 }
+  .tsum { margin: -4px 0 0 }
+  .tline { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 16px; font-size: 12.5px; margin-top: -4px }
+  .tmi { display: inline-flex; align-items: center; gap: 6px; white-space: nowrap }
+  .tmi .iav { width: 18px; height: 18px; font-size: 8.5px }
+  .tmi .tag + .tag { margin-left: -2px }
   .tsec { display: flex; flex-direction: column; gap: 10px; padding-top: 14px; border-top: 1px solid var(--line) }
   #tdBody { display: flex; flex-direction: column; gap: 14px }
   #tdBody:empty { display: none }

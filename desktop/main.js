@@ -896,6 +896,10 @@ async function smokeRun(W) {
     const firstByPrio = document.querySelector('#blist .sprint:last-child tbody tr').dataset.key;
     document.querySelector('#blist th[data-sort="priority"]').click(); document.querySelector('#blist th[data-sort="priority"]').click(); // back to Jira's order
     if (firstByPrio !== 'CPQ-612' || document.querySelectorAll('#blist th.on').length) return { sorted: false };
+    // type icons also for Portuguese type names
+    const icons = typeIcon({ type: 'História' }).includes('#63ba3c') && typeIcon({ type: 'Tarefa' }).includes('#4bade8')
+      && typeIcon({ type: 'Problema' }).includes('#e5493a') && typeIcon({ type: 'Subtarefa' }).includes('rect x="5"');
+    if (!icons) return { sorted: true, icons: false };
     return { sorted: true, sections: document.querySelectorAll('#blist .sprint').length, rows: document.querySelectorAll('#blist .issue').length, boards: document.querySelectorAll('#bselect option').length };
   })()`);
   await shot('home-backlog.png');
@@ -920,7 +924,7 @@ async function smokeRun(W) {
     await new Promise(r => setTimeout(r, 500)); // a handler that tried to run would show up as a page error
     const rich = document.querySelector('#tdDesc .rich').innerHTML;
     const safe = !/<script|<img|onerror|javascript:/i.test(rich) && rich.includes('href="https://example.atlassian.net/browse/CPQ-500"') && !window.__xss;
-    const meta = document.querySelectorAll('#tdMeta .mk').length, buttons = document.querySelectorAll('.jt .igo, .jt .c-go').length;
+    const meta = document.querySelectorAll('#tdMeta .tmi, #tdHead > span').length, buttons = document.querySelectorAll('.jt .igo, .jt .c-go').length;
     return { branch: document.getElementById('swName') && document.getElementById('swName').value, repos: document.querySelectorAll('input[name=swRepo]').length,
       existing: document.querySelectorAll('#swExisting .xrow').length, bases: document.querySelectorAll('#swBases option').length, error: SW && SW.branches && SW.branches.error,
       safe, meta, buttons, rich: safe ? '' : rich + ' xss=' + window.__xss };

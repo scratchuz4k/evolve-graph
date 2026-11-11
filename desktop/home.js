@@ -384,7 +384,24 @@ api.onGithubDeviceDone(async r => {
 // ------------------------------------------------------------------ My issues (Jira)
 
 const ISS = { list: null, error: '', connected: null, loading: false };
-const TYPE = { bug: ['#e5493a', 'B'], story: ['#63ba3c', 'S'], task: ['#4bade8', 'T'], epic: ['#904ee2', 'E'], 'sub-task': ['#4bade8', '↳'], subtask: ['#4bade8', '↳'] };
+// Issue type icons like Jira's: bug, task (checkbox), story (bookmark), epic (lightning), sub-task.
+// Matched by name in English or Portuguese (Problema, Tarefa, História…).
+const TYPE_SVG = {
+  bug: '<svg viewBox="0 0 16 16"><g fill="none" stroke="#e5493a" stroke-width="1.5" stroke-linecap="round"><ellipse cx="8" cy="9.2" rx="3.6" ry="4.6"/><path d="M8 4.6v9.2M5.8 3.2 6.7 4.8M10.2 3.2 9.3 4.8M4.4 7.5H2.2M4.4 10.5H2.2M11.6 7.5h2.2M11.6 10.5h2.2M5 13l-1.4 1.4M11 13l1.4 1.4"/></g></svg>',
+  task: '<svg viewBox="0 0 16 16"><rect x="1" y="1" width="14" height="14" rx="3" fill="#4bade8"/><path d="M4.5 8.2 7 10.6l4.6-5" fill="none" stroke="#fff" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg>',
+  story: '<svg viewBox="0 0 16 16"><path d="M4 1.8h8v12.4L8 11l-4 3.2z" fill="none" stroke="#63ba3c" stroke-width="1.6" stroke-linejoin="round"/></svg>',
+  epic: '<svg viewBox="0 0 16 16"><rect x="1" y="1" width="14" height="14" rx="3" fill="#904ee2"/><path d="M9 3 5 9h3l-1 4 4-6H8z" fill="#fff"/></svg>',
+  subtask: '<svg viewBox="0 0 16 16"><rect x="1.5" y="1.5" width="13" height="13" rx="3" fill="none" stroke="#4bade8" stroke-width="1.5"/><rect x="5" y="5" width="6" height="6" rx="1" fill="#4bade8"/></svg>',
+};
+const TYPE_KIND = { bug: 'bug', problema: 'bug', defeito: 'bug', erro: 'bug', incidente: 'bug', task: 'task', tarefa: 'task', story: 'story', historia: 'story', 'user story': 'story',
+  'historia de usuario': 'story', epic: 'epic', epico: 'epic', subtask: 'subtask', 'sub-task': 'subtask', subtarefa: 'subtask', 'sub-tarefa': 'subtask' };
+function typeIcon(i) {
+  const name = String(i.type || '').normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase().trim();
+  const kind = TYPE_KIND[name] || (i.subtask ? 'subtask' : null);
+  const svg = kind ? TYPE_SVG[kind]
+    : `<svg viewBox="0 0 16 16"><rect x="1" y="1" width="14" height="14" rx="3" fill="#8a909c"/><text x="8" y="11.5" text-anchor="middle" font-size="9" font-weight="700" fill="#fff" font-family="system-ui,sans-serif">${esc((i.type || '?')[0].toUpperCase())}</text></svg>`;
+  return `<span class="ticon" title="${esc(i.type || 'Unknown type')}">${svg}</span>`;
+}
 const PRIO = { highest: ['⇈', 'var(--del)'], high: ['↑', 'var(--del)'], medium: ['=', 'var(--warn)'], low: ['↓', 'var(--acc)'], lowest: ['⇊', 'var(--acc)'] };
 const GROUPS = [['indeterminate', 'In progress'], ['new', 'To do'], ['done', 'Done']];
 
@@ -436,14 +453,13 @@ function sorted(list) {
   return f ? list.slice().sort((a, b) => cmp(f(a), f(b)) * SORT.dir) : list;
 }
 function issueRow(i, board) {
-  const [color, glyph] = TYPE[(i.type || '').toLowerCase()] || (i.subtask ? TYPE.subtask : ['#8a909c', (i.type || '?')[0].toUpperCase()]);
   const [pg, pc] = PRIO[(i.priority || '').toLowerCase()] || ['', ''];
   const on = checkedOutIn(i.key);
   const who = board
     ? `<td class="c-who">${i.assignee ? `${avatar(i.assignee.name)}<span>${esc(i.assignee.name.split(' ')[0])}</span>` : '<span class="mut">Unassigned</span>'}</td>`
     : `<td class="c-upd mut" title="Updated ${new Date(i.updated).toLocaleString()}">${rel(i.updated / 1000)}</td>`;
   return `<tr class="issue${i.statusCat === 'done' ? ' done' : ''}" data-key="${esc(i.key)}" title="Click for details and its branch">`
-    + `<td class="c-type"><span class="itype" style="background:${color}" title="${esc(i.type)}">${esc(glyph)}</span></td>`
+    + `<td class="c-type">${typeIcon(i)}</td>`
     + `<td class="c-key"><a class="ikey" href="${esc(i.url)}" target="_blank" title="Open in Jira">${esc(i.key)}</a></td>`
     + `<td class="c-sum isum"><div title="${esc(i.summary)}">${esc(i.summary)}</div>`
     + (i.parent ? `<small title="${esc(i.parent.summary)}">in ${esc(i.parent.key)} · ${esc(i.parent.summary)}</small>` : '') + '</td>'
@@ -771,26 +787,30 @@ function openRef(e) {
   e.preventDefault();
   openStart(refIssue({ key: a.dataset.ref, summary: a.dataset.sum }, SW && SW.issue.url));
 }
-function metaHtml() {
-  const w = SW, i = w.detail || w.issue, row = (k, v) => (v ? `<div class="mk">${k}</div><div class="mv">${v}</div>` : '');
+// Header line next to the key: status, priority, sprint.
+function headHtml() {
+  const w = SW, i = w.detail || w.issue;
   const [pg, pc] = PRIO[(i.priority || '').toLowerCase()] || ['', ''];
-  const tags = l => (l && l.length ? l.map(x => `<span class="tag">${esc(x)}</span>`).join(' ') : '');
-  const who = p => (p ? `${avatar(p.name)}<span>${esc(p.name)}</span>` : '<span class="mut">Unassigned</span>');
-  const date = t => (t ? `<span title="${new Date(t).toLocaleString()}">${new Date(t).toLocaleDateString()} · ${rel(t / 1000)}</span>` : '');
-  return row('Status', `<span class="ist ${esc(i.statusCat)}">${esc(i.status)}</span>`)
-    + row('Priority', i.priority ? `<span style="color:${pc}"><b>${pg}</b> ${esc(i.priority)}</span>` : '')
-    + row('Assignee', who(i.assignee))
-    + row('Reporter', w.detail ? who(i.reporter) : '')
-    + row('Type', esc(i.type))
-    + row('Sprint', esc(w.sprint))
-    + row('Parent', i.parent ? `<a href="#" class="tref" data-ref="${esc(i.parent.key)}" data-sum="${esc(i.parent.summary)}">${esc(i.parent.key)}</a> ${esc(i.parent.summary)}` : '')
-    + row('Labels', tags(i.labels)) + row('Components', tags(i.components)) + row('Fix versions', tags(i.fixVersions))
-    + row('Created', date(i.created)) + row('Updated', date(i.updated));
+  return `<span class="ist ${esc(i.statusCat)}" title="Status">${esc(i.status)}</span>`
+    + (i.priority ? `<span class="thp" style="color:${pc}" title="Priority">${pg ? `<b>${pg}</b> ` : ''}${esc(i.priority)}</span>` : '')
+    + (w.sprint ? `<span class="thp mut" title="Sprint">◷ ${esc(w.sprint)}</span>` : '');
+}
+// Third line, under the title: who, parent, labels / components / versions, dates. Each item says what it is on hover.
+function metaHtml() {
+  const w = SW, i = w.detail || w.issue, item = (title, v) => (v ? `<span class="tmi" title="${title}">${v}</span>` : '');
+  const tags = (title, l) => (l && l.length ? item(title, l.map(x => `<span class="tag">${esc(x)}</span>`).join(' ')) : '');
+  const date = (label, t) => (t ? item(`${label} ${new Date(t).toLocaleString()}`, `${label.toLowerCase()} ${rel(t / 1000)}`) : '');
+  return item('Assignee', i.assignee ? `${avatar(i.assignee.name)}${esc(i.assignee.name)}` : '<span class="mut">Unassigned</span>')
+    + (w.detail && i.reporter ? item('Reporter', `<span class="mut">by</span> ${esc(i.reporter.name)}`) : '')
+    + (i.parent ? item(`Parent: ${esc(i.parent.summary)}`, `<span class="mut">in</span> <a href="#" class="tref" data-ref="${esc(i.parent.key)}" data-sum="${esc(i.parent.summary)}">${esc(i.parent.key)}</a>`) : '')
+    + tags('Labels', i.labels) + tags('Components', i.components) + tags('Fix versions', i.fixVersions)
+    + date('Created', i.created) + date('Updated', i.updated);
 }
 function renderDetail() {
   const w = SW;
   if (!w || !$('tdMeta')) return;
   $('tdMeta').innerHTML = metaHtml();
+  $('tdHead').innerHTML = headHtml();
   const d = w.detail, box = $('tdBody');
   if (!d) {
     $('tdDesc').innerHTML = w.detailError ? `<div class="err">${esc(w.detailError)}</div>`
@@ -847,12 +867,11 @@ function renderStart() {
         + `${SIDE[r.side] ? `<span class="side">${SIDE[r.side]}</span>` : ''}<span class="rb" title="Checked out now">${br ? '⑂ ' + esc(br) : ''}</span></label>`;
     }).join('') + '</div>'
     : '<div class="icard">No repositories on Home yet. Add or clone one first.</div>';
-  const [color, glyph] = TYPE[(i.type || '').toLowerCase()] || (i.subtask ? TYPE.subtask : ['#8a909c', (i.type || '?')[0].toUpperCase()]);
-  openDialog(`<div class="dhead"><span class="itype" style="background:${color}" title="${esc(i.type)}">${esc(glyph)}</span>`
-    + `<a class="tkey" href="${esc(i.url)}" target="_blank" title="Open in Jira">${esc(i.key)} ↗</a><span class="sp" style="flex:1"></span>`
+  openDialog(`<div class="dhead">${typeIcon(i)}`
+    + `<a class="tkey" href="${esc(i.url)}" target="_blank" title="Open in Jira">${esc(i.key)} ↗</a><span class="thead" id="tdHead"></span><span class="sp" style="flex:1"></span>`
     + '<button class="dx" data-close title="Close (Esc)">×</button></div><div class="dbody">'
     + `<h3 class="tsum">${esc(i.summary)}</h3>`
-    + '<div class="tmeta" id="tdMeta"></div><div id="tdDesc"></div>'
+    + '<div class="tline" id="tdMeta"></div><div id="tdDesc"></div>'
     + '<div class="tsec tbranch"><h4>Branch</h4>'
     + `<div class="field"><label>Repository</label>${pick}</div>`
     + `<div class="field"><label>Branches for ${esc(i.key)}</label><div id="swExisting"></div></div>`
