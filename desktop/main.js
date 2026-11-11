@@ -659,40 +659,50 @@ ipcMain.handle('jira:startDefaults', (e, issue) => {
     branch: jira.branchName(issue, p.template, p.max),
   };
 });
-/** Create the issue's branch from the newest base in a Home repository, then open it. */
-ipcMain.handle('jira:start', (e, { repo, project, branch, base, fetch } = {}) => new Promise(resolve => {
+/** Run `server.py ARGS...` once on the repository's side and resolve its last JSON line. */
+function runOnce(repo, args, timeout, what) {
+  return new Promise(resolve => {
+    const where = locate(repo);
+    let child;
+    try { child = spawnPy(where, [args[0], where.path, ...args.slice(1)]); }
+    catch (err) { return resolve({ ok: false, error: err.message }); }
+    let out = '', err = '';
+    const timer = setTimeout(() => { child.kill(); resolve({ ok: false, error: `Timed out ${what}.` }); }, timeout);
+    child.stdout.on('data', d => { out += decode(d); });
+    child.stderr.on('data', d => { err += decode(d); });
+    child.on('error', er => { clearTimeout(timer); resolve({ ok: false, error: spawnError(where, er) }); });
+    child.on('close', () => {
+      clearTimeout(timer);
+      try { resolve(JSON.parse(out.trim().split('\n').pop())); } catch { resolve({ ok: false, error: err.trim().split('\n').pop() || `Failed ${what}.` }); }
+    });
+  });
+}
+/** A Home repository's branches (local and remote), for Start work. */
+ipcMain.handle('jira:branches', (e, repo) => {
+  if (!homeOf(e)) return null;
+  if (!inWorkspace(repo)) return { ok: false, error: 'Not a Home repository.' };
+  return runOnce(repo, ['--branches'], 60000, 'reading the branches');
+});
+/** Create the issue's branch from the newest base in a Home repository (or check out an existing one), then open it. */
+ipcMain.handle('jira:start', async (e, { repo, project, branch, base, fetch } = {}) => {
   const W = homeOf(e);
-  if (!W) return resolve(null);
-  if (!inWorkspace(repo)) return resolve({ ok: false, error: 'Choose a repository from Home.' });
+  if (!W) return null;
+  if (!inWorkspace(repo)) return { ok: false, error: 'Choose a repository from Home.' };
   branch = typeof branch === 'string' ? branch.trim() : '';
   base = typeof base === 'string' ? base.trim() : '';
-  if (!branch || branch.startsWith('-')) return resolve({ ok: false, error: 'Enter a branch name.' });
-  if (!base || base.startsWith('-')) return resolve({ ok: false, error: 'Enter the branch to start from.' });
-  const where = locate(repo);
-  let child;
-  try { child = spawnPy(where, ['--start-branch', where.path, branch, base, ...(fetch ? ['--fetch'] : [])]); }
-  catch (err) { return resolve({ ok: false, error: err.message }); }
-  let out = '', err = '';
-  const timer = setTimeout(() => { child.kill(); resolve({ ok: false, error: 'Timed out creating the branch.' }); }, 330000);
-  child.stdout.on('data', d => { out += decode(d); });
-  child.stderr.on('data', d => { err += decode(d); });
-  child.on('error', er => { clearTimeout(timer); resolve({ ok: false, error: spawnError(where, er) }); });
-  child.on('close', () => {
-    clearTimeout(timer);
-    let res;
-    try { res = JSON.parse(out.trim().split('\n').pop()); } catch { res = { ok: false, error: err.trim().split('\n').pop() || 'Could not create the branch.' }; }
-    if (res.ok) {
-      const p = jiraPrefs();
-      if (typeof project === 'string' && /^[A-Z][A-Z0-9_]*$/.test(project)) p.repoByProject[project] = state.workspace.find(x => samePath(x, repo));
-      p.base = base;
-      p.fetch = !!fetch;
-      state.jiraPrefs = p;
-      saveState();
-      showRepo(W, repo); // an already-open view notices the switch by itself (it polls the repo)
-    }
-    resolve(res);
-  });
-}));
+  if (!branch || branch.startsWith('-')) return { ok: false, error: 'Enter a branch name.' };
+  if (!base || base.startsWith('-')) return { ok: false, error: 'Choose the branch to start from.' };
+  const res = await runOnce(repo, ['--start-branch', branch, base, ...(fetch ? ['--fetch'] : [])], 330000, 'creating the branch');
+  if (res.ok) {
+    const p = jiraPrefs();
+    if (typeof project === 'string' && /^[A-Z][A-Z0-9_]*$/.test(project)) p.repoByProject[project] = state.workspace.find(x => samePath(x, repo));
+    if (!res.existed) { p.base = base; p.fetch = !!fetch; } // remember how new branches start
+    state.jiraPrefs = p;
+    saveState();
+    showRepo(W, repo); // an already-open view notices the switch by itself (it polls the repo)
+  }
+  return res;
+});
 
 // ------------------------------------------------------------------ clone
 
@@ -787,7 +797,8 @@ async function smokeRun(W) {
   const wc = W.win.webContents, shot = async name => {
     if (!process.env.GG_SMOKE_SHOT) return;
     await sleep(300);
-    fs.writeFileSync(path.join(process.env.GG_SMOKE_SHOT, name), (await wc.capturePage()).toPNG());
+    try { fs.writeFileSync(path.join(process.env.GG_SMOKE_SHOT, name), (await wc.capturePage()).toPNG()); }
+    catch (err) { lines.push(`SMOKE SHOT ${name} skipped: ${err.message}`); } // e.g. the screen is locked
   };
   const jr = await wc.executeJavaScript(`(async () => {
     const wait = ms => new Promise(r => setTimeout(r, ms)), q = id => document.getElementById(id);
@@ -823,9 +834,13 @@ async function smokeRun(W) {
   })()`);
   await shot('home-github.png');
   await wc.executeJavaScript(`setView('jira'); true`);
+  // Start work on CPQ-571: the first Home repo's branches are read (real), the issue's ones listed
   const sw = await wc.executeJavaScript(`(async () => {
-    document.querySelector('#ilist .issue').click(); await new Promise(r => setTimeout(r, 600));
-    return { branch: document.getElementById('swName') && document.getElementById('swName').value, repos: document.querySelectorAll('input[name=swRepo]').length };
+    document.querySelector('#ilist .issue[data-key="CPQ-571"]').click();
+    for (let i = 0; i < 100 && !(SW && SW.branches); i++) await new Promise(r => setTimeout(r, 100));
+    await new Promise(r => setTimeout(r, 200));
+    return { branch: document.getElementById('swName') && document.getElementById('swName').value, repos: document.querySelectorAll('input[name=swRepo]').length,
+      existing: document.querySelectorAll('#swExisting .xrow').length, bases: document.querySelectorAll('#swBases option').length, error: SW && SW.branches && SW.branches.error };
   })()`);
   await shot('home-startwork.png');
   await wc.executeJavaScript(`closeDialog(); openClone().then(() => true)`);
@@ -836,9 +851,10 @@ async function smokeRun(W) {
   lines.push(`SMOKE GITHUB VIEW rows=${gh.rows} open=${gh.open} clone=${gh.clone}`);
   if (gh.rows !== 3 || gh.open + gh.clone !== 3) failed = true;
   const jiraOk = jr.card && jr.preview === 'CPQ-571-Display-Cost-Price-and-Sell-Price-on-Quote-Items' && jr.shown === 3 && jr.groups === 2
-    && sw.branch === 'CPQ-101-Show-queue-position-on-Cloud-Market-jobs' && sw.repos === SMOKE.length;
+    && sw.branch === 'CPQ-571-Display-Cost-Price-and-Sell-Price-on-Quote-Items-2' && sw.existing === 1 && sw.repos === SMOKE.length && sw.bases > 0 && !sw.error;
   if (!jiraOk) failed = true;
-  lines.push(`SMOKE JIRA ${jiraOk ? 'OK' : 'FAIL'} card=${jr.card} preview=${jr.preview} issues=${jr.shown} groups=${jr.groups} startBranch=${sw.branch} repos=${sw.repos}`);
+  lines.push(`SMOKE JIRA ${jiraOk ? 'OK' : 'FAIL'} card=${jr.card} preview=${jr.preview} issues=${jr.shown} groups=${jr.groups} startBranch=${sw.branch} repos=${sw.repos}`
+    + ` existingBranches=${sw.existing} baseChoices=${sw.bases}${sw.error ? ' error=' + sw.error : ''}`);
   // GG_SMOKE_CLONE="url|parent|name;...": clone through the real Home API (progress + result)
   for (const spec of (process.env.GG_SMOKE_CLONE || '').split(';').filter(Boolean)) {
     const [url, parent, name] = spec.split('|');

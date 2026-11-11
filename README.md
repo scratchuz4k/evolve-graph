@@ -160,13 +160,18 @@ npm run shortcut     # adds "git-graph" to the Start menu (remove: scripts\insta
   update first, with type, priority, status, parent. Filter box, ↻ reloads (otherwise cached a
   minute). "⑂ cpq2" shows where the issue's branch is checked out. The key opens it in Jira.
 - **Start work** (click an issue): pick the Home repository (remembers the last one per Jira
-  project), the branch name (from the template, editable) and where to start from. **Fetch
-  first** (remembered) makes it start from the newest `origin/<base>`; the local branch is used
-  when there's no remote one. The new branch tracks nothing, so the first Push publishes it under
-  its own name. If the branch already exists it's just checked out. Uncommitted changes come
-  along when they don't conflict. Then the repository opens. Jira itself isn't changed (no
-  transition, no assignment). Runs `server.py --start-branch REPO NAME BASE [--fetch]` on the
-  repository's side.
+  project).
+  - **Branches for KEY**: the repository's branches whose name has the issue key (local and
+    remote, newest first, which one is checked out), each with **Check out** (a branch only on
+    origin is checked out tracking it).
+  - **New branch**: name from the template (if it's taken, the next free `…-2` is suggested), and
+    **Start from**: any of the repository's branches (suggestions list them all; typing filters).
+    A local name like `dev` starts from `origin/dev` when it exists (newest). **Fetch first**
+    (remembered) fetches before. The new branch tracks nothing, so the first Push publishes it
+    under its own name. Typing the name of a branch that exists checks that one out instead.
+  - Uncommitted changes come along when they don't conflict. Then the repository opens. Jira
+    itself isn't changed (no transition, no assignment). Runs `server.py --branches REPO` and
+    `server.py --start-branch REPO NAME BASE [--fetch]` on the repository's side.
 - **GitHub view**: your GitHub repositories, split into **On Home** (matched by the origin URL of
   your Home repositories: **Open**) and **Not cloned** (**Clone…** opens Clone with it picked).
   Search box, ↻ reloads.
@@ -192,7 +197,9 @@ npm run shortcut     # adds "git-graph" to the Start menu (remove: scripts\insta
 - `npm run dev` passes `--dev` to the servers: they restart on `.py` changes and pages reload on
   `web/` changes. Changes to `desktop/*` need **View → Restart App** (Ctrl+Alt+R).
 - State (Home list, recent repos, window size) is in `%APPDATA%\git-graph\state.json`.
-- Smoke test: `$env:GG_SMOKE='\\wsl.localhost\Ubuntu\home\you\repo;D:\some\repo'; npx electron .`
+- Smoke test, on throwaway repositories (not your real ones):
+  `wsl python3 tests/smoke_fixture.py /tmp/gg-smoke`, `python tests/smoke_fixture.py $env:TEMP\gg-smoke`, then
+  `$env:GG_SMOKE="\\wsl.localhost\Ubuntu\tmp\gg-smoke\work;$env:TEMP\gg-smoke\work"; npx electron .`
   puts those repos on Home, waits for their cards, opens each, prints `SMOKE HOME …` (card text)
   and one `SMOKE OK … side=wsl|windows rows=…` line per repo (or `SMOKE FAIL` plus every console
   error), then quits with exit code 0 / 1. It doesn't touch your saved Home list. It also opens
@@ -200,7 +207,8 @@ npm run shortcut     # adds "git-graph" to the Start menu (remove: scripts\insta
   the same files, Esc closes it); `GG_SMOKE_CLONE='url|parent|name;…'` additionally clones
   through the real Home API, and `GG_SMOKE_SHOT=<folder>` saves screenshots of the drawer.
   `SMOKE JIRA` checks the Jira tab, the branch name preview, My issues and Start work with
-  made-up issues (nothing is sent to Jira and no branch is created).
+  made-up issues (nothing is sent to Jira and no branch is created); with the fixture it finds
+  the CPQ-571 branch that's only on origin and suggests `…-2` for a new one.
 
 If `node_modules\electron\dist\electron.exe` is missing after `npm install`, run
 `node node_modules/electron/install.js` (the postinstall script does this).

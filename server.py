@@ -1171,6 +1171,11 @@ def start_branch(path, name, base, fetch=False):
             except GitError as e:
                 res['fetchError'] = str(e).strip().splitlines()[-1][:300]
         rem = 'origin' if 'origin' in remotes() else (remotes() or [None])[0]
+        if rem and ref_hash(f'refs/remotes/{rem}/{name}^{{commit}}'):
+            # someone already pushed it: work on that one (tracking it), not a new one that would split from it
+            git_write('switch', '--track', f'{rem}/{name}')
+            res.update(existed='remote', base=f'{rem}/{name}')
+            return res
         tries = [base] if base.startswith(tuple(f'{x}/' for x in remotes())) else []
         tries += [f'{rem}/{base}'] if rem else []
         start = next((t for t in tries if ref_hash(f'refs/remotes/{t}^{{commit}}')), None)
@@ -1185,11 +1190,36 @@ def start_branch(path, name, base, fetch=False):
         return {'ok': False, 'error': str(e)}
 
 
+def list_branches(path):
+    """git-graph --branches REPO: local and remote branches, newest commit first (Start work)."""
+    global REPO
+    r = subprocess.run(['git', '-C', path, 'rev-parse', '--show-toplevel'],
+                       capture_output=True, text=True, stdin=subprocess.DEVNULL)
+    if r.returncode:
+        return {'ok': False, 'error': 'Not a git repository' if os.path.isdir(path) else 'Folder not found'}
+    REPO = r.stdout.strip()
+    local, remote = [], []
+    out = git('for-each-ref', '--sort=-committerdate',
+              '--format=%(refname)' + US + '%(committerdate:unix)' + US + '%(upstream:short)', 'refs/heads', 'refs/remotes')
+    for line in out.splitlines():
+        ref, t, up = (line.split(US) + ['', ''])[:3]
+        if ref.startswith('refs/heads/'):
+            local.append({'name': ref[11:], 't': int(t or 0), 'upstream': up or None})
+        elif ref.startswith('refs/remotes/') and not ref.endswith('/HEAD'):
+            remote.append({'name': ref[13:], 't': int(t or 0)})
+    rems = remotes()
+    return {'ok': True, 'current': current_branch(), 'local': local, 'remote': remote,
+            'remote_name': 'origin' if 'origin' in rems else (rems or [None])[0]}
+
+
 def main(argv=None):
     global REPO, DEV, READ_ONLY
     argv = sys.argv if argv is None else argv
     if len(argv) == 4 and argv[1] == '--clone':
         return clone_cli(argv[2], argv[3])
+    if len(argv) == 3 and argv[1] == '--branches':
+        print(json.dumps(list_branches(argv[2])), flush=True)
+        return
     if len(argv) >= 5 and argv[1] == '--start-branch':
         # git-graph --start-branch REPO NAME BASE [--fetch]: print start_branch() as JSON and exit
         print(json.dumps(start_branch(argv[2], argv[3], argv[4], '--fetch' in argv[5:])), flush=True)

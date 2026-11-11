@@ -608,6 +608,28 @@ class WriteTest(unittest.TestCase):
         self.assertEqual((r['ok'], r['existed']), (True, True))
         self.assertEqual(server.current_branch(), 'CPQ-7-Add-Thing')
 
+    def test_start_branch_already_pushed_tracks_it(self):
+        # the issue's branch exists only on origin (pushed from elsewhere): check it out tracking it
+        sh(self.other, 'switch', '-q', '-c', 'CPQ-8-Pushed')
+        self.commit_file(self.other, 'p.txt', 'p\n', 'pushed work')
+        sh(self.other, 'push', '-q', '-u', 'origin', 'CPQ-8-Pushed')
+        r = server.start_branch(self.repo, 'CPQ-8-Pushed', 'main', fetch=True)
+        self.assertEqual((r['ok'], r['existed'], r['base']), (True, 'remote', 'origin/CPQ-8-Pushed'))
+        self.assertEqual(server.current_branch(), 'CPQ-8-Pushed')
+        self.assertEqual(server.upstream_of_head(), 'origin/CPQ-8-Pushed')
+
+    def test_list_branches(self):
+        sh(self.repo, 'branch', 'CPQ-3-Local')
+        server.post_fetch({})
+        b = server.list_branches(self.repo)
+        self.assertEqual((b['ok'], b['current'], b['remote_name']), (True, 'main', 'origin'))
+        self.assertEqual(sorted(x['name'] for x in b['local']), ['CPQ-3-Local', 'main'])
+        self.assertEqual([x['name'] for x in b['remote']], ['origin/main'])  # origin/HEAD left out
+        self.assertEqual(next(x for x in b['local'] if x['name'] == 'main')['upstream'], 'origin/main')
+        out = subprocess.run([sys.executable, os.path.join(os.path.dirname(server.__file__), 'server.py'),
+                              '--branches', self.repo], capture_output=True, text=True, stdin=subprocess.DEVNULL, timeout=60)
+        self.assertEqual(json.loads(out.stdout)['current'], 'main')
+
     def test_start_branch_refusals(self):
         self.assertIn('not a valid branch name', server.start_branch(self.repo, 'bad name', 'main')['error'])
         self.assertIn('No branch "dev"', server.start_branch(self.repo, 'CPQ-1-x', 'dev')['error'])

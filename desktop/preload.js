@@ -40,6 +40,7 @@ contextBridge.exposeInMainWorld('homeApi', {
   jiraBranchName: (issue, template, max) => ipcRenderer.invoke('jira:branchName', issue, template, max),
   jiraStartDefaults: issue => ipcRenderer.invoke('jira:startDefaults', issue),
   jiraStart: opts => ipcRenderer.invoke('jira:start', opts),
+  repoBranches: repo => ipcRenderer.invoke('jira:branches', repo),
   // clone
   cloneDefaults: () => ipcRenderer.invoke('clone:defaults'),
   clonePickParent: start => ipcRenderer.invoke('clone:pickParent', start),
