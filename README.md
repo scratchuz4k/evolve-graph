@@ -112,7 +112,10 @@ npm run shortcut     # adds "git-graph" to the Start menu (remove: scripts\insta
 ```
 
 **Home**
-- The app opens on **Home**: one card per repository with its branch, ↓ behind / ↑ ahead,
+- Left: the views. **Home** (your repositories), then one per integration: **Jira** (My issues)
+  and **GitHub** (your GitHub repositories). The last one shown is remembered; **/** filters
+  the view you're on.
+- The **Home** view: one card per repository with its branch, ↓ behind / ↑ ahead,
   uncommitted changes, stashes, merge/rebase in progress and conflicts, the last commit and when
   it was last fetched. Cards needing attention get a yellow (merge, conflicts) or red (can't
   read) border. `WSL` / `WIN` says where git runs for it.
@@ -121,8 +124,8 @@ npm run shortcut     # adds "git-graph" to the Start menu (remove: scripts\insta
 - **Add repository…** puts a repo on Home; opening one with Ctrl+O adds it too. **⋯** on a card:
   Open, Open in new window, Show in Explorer, Remove from Home (the files stay). Drag cards to
   reorder; **/** filters by name, path or branch.
-- **Fetch all** runs `git fetch --all --prune` in every repo (3 at a time); cards update as each
-  finishes. Home refreshes itself when you come back to it and every minute while it's focused.
+- Home refreshes itself when you come back to it and every minute while it's focused (each
+  repository also auto-fetches every 5 minutes while open).
 - Card status comes from one-shot `server.py --status` runs (one process per WSL distro / one on
   Windows), so Home doesn't keep servers running.
 
@@ -152,7 +155,7 @@ npm run shortcut     # adds "git-graph" to the Start menu (remove: scripts\insta
     limit; default 60); the default branch to start from (default `dev`). Live example.
     Default template `{key}-{Summary}` → `CPQ-571-Display-Cost-Price-and-Sell-Price-on-Quote-Items`.
     Accents are dropped; spaces and characters git refuses become `-`.
-- **My issues** (right column on Home, once Jira is connected): open issues assigned to you
+- **Jira view** (My issues; shows Connect Jira until connected): open issues assigned to you
   (`assignee = currentUser() AND statusCategory != Done`), grouped In progress / To do, newest
   update first, with type, priority, status, parent. Filter box, ↻ reloads (otherwise cached a
   minute). "⑂ cpq2" shows where the issue's branch is checked out. The key opens it in Jira.
@@ -164,7 +167,10 @@ npm run shortcut     # adds "git-graph" to the Start menu (remove: scripts\insta
   along when they don't conflict. Then the repository opens. Jira itself isn't changed (no
   transition, no assignment). Runs `server.py --start-branch REPO NAME BASE [--fetch]` on the
   repository's side.
-- **Clone…** (Home header): pick from your GitHub repositories (search, private/fork/archived
+- **GitHub view**: your GitHub repositories, split into **On Home** (matched by the origin URL of
+  your Home repositories: **Open**) and **Not cloned** (**Clone…** opens Clone with it picked).
+  Search box, ↻ reloads.
+- **Clone…** (Home view): pick from your GitHub repositories (search, private/fork/archived
   tags, most recently pushed first) or paste any URL (https, ssh, `git@host:path`, or a local
   path). Choose the folder name and the folder to clone into (starts at the last one used),
   watch git's progress, and the repo lands on Home (and opens, unless you untick that).
@@ -241,7 +247,7 @@ web/sw.js          service worker for the browser install (not used in Electron)
 web/manifest.webmanifest, web/icon*.{svg,png}
 desktop/main.js    Electron main: windows, Home, repo views (one server each), status runs, menu
 desktop/preload.js window.gitGraph (all pages) and window.homeApi (Home only) bridges
-desktop/home.*     Home: repository cards, My issues, Start work, Fetch all, add / remove / reorder, Integrations, Clone
+desktop/home.*     Home: views (repository cards, Jira issues + Start work, GitHub repositories), add / remove / reorder, Integrations, Clone
 desktop/github.js  GitHub: device-flow sign-in, git's login, who am I, list repositories (main process only)
 desktop/jira.js    Jira Cloud: who am I, my open issues, branch names from a template (main process only)
 desktop/start.*    welcome / loading / error screen

@@ -30,7 +30,6 @@ const WSL_UNC = /^\\\\wsl(?:\.localhost|\$)\\([^\\]+)(.*)$/i;
 const WIN_PYTHON = process.env.GG_PYTHON || 'python';
 const START_TIMEOUT = 30000;
 const KEEP_LOADED = 3; // repositories kept loaded (server + page) for instant switching
-const FETCH_PARALLEL = 3;
 
 // ------------------------------------------------------------------ persisted state
 
@@ -424,18 +423,6 @@ ipcMain.on('gg:report', () => { /* branch/merge state: Home reads status itself 
 const entry = p => ({ path: p, title: path.basename(p) || p, side: locate(p).side });
 ipcMain.handle('home:list', e => (homeOf(e) ? state.workspace.map(entry) : []));
 ipcMain.handle('home:status', e => (homeOf(e) ? runStatus(state.workspace.slice()) : []));
-ipcMain.handle('home:fetchAll', async e => {
-  const W = homeOf(e);
-  if (!W) return;
-  const queue = state.workspace.slice();
-  const worker = async () => {
-    for (let p; (p = queue.shift());) {
-      const [res] = await runStatus([p], true);
-      if (!W.win.isDestroyed()) W.win.webContents.send('home:update', res);
-    }
-  };
-  await Promise.all(Array.from({ length: FETCH_PARALLEL }, worker));
-});
 ipcMain.handle('home:open', (e, p) => { const W = homeOf(e); if (W && inWorkspace(p)) showRepo(W, p); });
 ipcMain.handle('home:openWindow', (e, p) => { if (homeOf(e) && inWorkspace(p)) createWindow({ repo: p }); });
 ipcMain.handle('home:add', async e => {
@@ -779,8 +766,7 @@ async function smokeRun(W) {
   }
   const cards = await W.win.webContents.executeJavaScript(
     `[...document.querySelectorAll('.card')].map(c => c.innerText.replace(/\\s+/g, ' ').trim().slice(0, 160))`);
-  lines.push(`SMOKE HOME ${cards.length} cards`, ...cards.map(c => '  ' + c));
-  // the Integrations and Clone dialogs open and close without errors
+  lines.push(`SMOKE HOME ${cards.length} cards`, ...cards.map(c => '  ' + c));  // the Integrations and Clone dialogs open and close without errors
   const dlg = await W.win.webContents.executeJavaScript(`(async () => {
     const wait = ms => new Promise(r => setTimeout(r, ms));
     document.getElementById('intBtn').click(); await wait(500);
@@ -812,10 +798,26 @@ async function smokeRun(W) {
       { key: 'CPQ-571', summary: 'Display Cost Price and Sell Price on Quote Items', status: 'Code Review', statusCat: 'indeterminate', priority: 'Medium', type: 'Task', project: 'CPQ', updated: now - 86400e3, url: 'https://example.atlassian.net/browse/CPQ-571', parent: { key: 'CPQ-500', summary: 'Pricing' } },
       { key: 'CPQ-612', summary: 'Quote PDF shows wrong currency symbol for CHF', status: 'To Do', statusCat: 'new', priority: 'Highest', type: 'Bug', project: 'CPQ', updated: now - 3 * 86400e3, url: 'https://example.atlassian.net/browse/CPQ-612', parent: null },
     ];
+    window.__view = VIEW; // put back afterwards (the view is remembered)
+    setView('jira');
     renderIssues();
     return { card, preview, shown: document.querySelectorAll('#ilist .issue').length, groups: document.querySelectorAll('#ilist .igroup').length };
   })()`);
   await shot('home-issues.png');
+  // GitHub view with made-up repositories: one matches a Home repo's origin
+  const gh = await wc.executeJavaScript(`(() => {
+    const remote = [...status.values()].map(s => ghSlug(s.remote)).find(Boolean) || 'acme/nothing';
+    Object.assign(GH, { connected: true, login: 'someone', error: '', list: [
+      { fullName: remote, name: remote.split('/')[1], private: true, fork: false, archived: false, description: 'Already on Home', pushedAt: new Date(Date.now() - 3600e3).toISOString(), cloneUrl: 'https://github.com/' + remote + '.git' },
+      { fullName: 'acme/web-app', name: 'web-app', private: true, fork: false, archived: false, description: 'Customer portal', pushedAt: new Date(Date.now() - 86400e3).toISOString(), cloneUrl: 'https://github.com/acme/web-app.git' },
+      { fullName: 'acme/old-thing', name: 'old-thing', private: false, fork: true, archived: true, description: '', pushedAt: new Date(Date.now() - 400 * 86400e3).toISOString(), cloneUrl: 'https://github.com/acme/old-thing.git' },
+    ] });
+    setView('github');
+    renderGithub();
+    return { rows: document.querySelectorAll('#glist .grow').length, open: document.querySelectorAll('#glist [data-open]').length, clone: document.querySelectorAll('#glist [data-clone]').length };
+  })()`);
+  await shot('home-github.png');
+  await wc.executeJavaScript(`setView('jira'); true`);
   const sw = await wc.executeJavaScript(`(async () => {
     document.querySelector('#ilist .issue').click(); await new Promise(r => setTimeout(r, 600));
     return { branch: document.getElementById('swName') && document.getElementById('swName').value, repos: document.querySelectorAll('input[name=swRepo]').length };
@@ -823,7 +825,9 @@ async function smokeRun(W) {
   await shot('home-startwork.png');
   await wc.executeJavaScript(`closeDialog(); openIntegrations(null, 'jira').then(() => { document.getElementById('jiPrefs').open = true; return true; })`);
   await shot('home-integrations.png');
-  await wc.executeJavaScript(`closeDialog(); ISS.list = null; ISS.connected = null; loadIssues(); true`);
+  await wc.executeJavaScript(`closeDialog(); ISS.list = null; ISS.connected = null; GH.list = null; GH.connected = null; setView(window.__view); loadIssues(); true`);
+  lines.push(`SMOKE GITHUB VIEW rows=${gh.rows} open=${gh.open} clone=${gh.clone}`);
+  if (gh.rows !== 3 || gh.open + gh.clone !== 3) failed = true;
   const jiraOk = jr.card && jr.preview === 'CPQ-571-Display-Cost-Price-and-Sell-Price-on-Quote-Items' && jr.shown === 3 && jr.groups === 2
     && sw.branch === 'CPQ-101-Show-queue-position-on-Cloud-Market-jobs' && sw.repos === SMOKE.length;
   if (!jiraOk) failed = true;

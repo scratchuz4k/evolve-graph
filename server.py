@@ -1065,7 +1065,10 @@ def repo_status(path, fetch=False):
         if len(counts) == 2:
             ahead, behind = int(counts[0]), int(counts[1])
     last = git('log', '-1', '--format=%s' + US + '%ct' + US + '%an', check=False).strip().split(US) if h else []
+    rems = remotes()
+    rem = 'origin' if 'origin' in rems else (rems or [None])[0]
     res.update({
+        'remote': git('remote', 'get-url', rem, check=False).strip() or None if rem else None,  # Home's GitHub view
         'branch': br, 'head': h, 'upstream': up, 'gone': gone, 'ahead': ahead, 'behind': behind,
         'dirty': len(status_files()), 'conflicts': len(conflicted_paths()), 'op': repo_op(),
         'lastFetch': last_fetch(), 'stashes': len(git('stash', 'list', '--format=%H', check=False).split()),

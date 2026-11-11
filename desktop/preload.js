@@ -15,14 +15,12 @@ contextBridge.exposeInMainWorld('gitGraph', {
 contextBridge.exposeInMainWorld('homeApi', {
   list: () => ipcRenderer.invoke('home:list'),
   status: () => ipcRenderer.invoke('home:status'),
-  fetchAll: () => ipcRenderer.invoke('home:fetchAll'),
   open: p => ipcRenderer.invoke('home:open', p),
   openWindow: p => ipcRenderer.invoke('home:openWindow', p),
   add: () => ipcRenderer.invoke('home:add'),
   remove: p => ipcRenderer.invoke('home:remove', p),
   reveal: p => ipcRenderer.invoke('home:reveal', p),
   move: (p, to) => ipcRenderer.invoke('home:move', p, to),
-  onUpdate: cb => ipcRenderer.on('home:update', (_, s) => cb(s)),
   onRefresh: cb => ipcRenderer.on('home:refresh', () => cb()),
   // integrations: the GitHub token goes in once (connect) and never comes back out
   integrations: () => ipcRenderer.invoke('int:status'),

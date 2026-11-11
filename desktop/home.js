@@ -6,8 +6,7 @@ const SIDE = { wsl: 'WSL', windows: 'WIN' };
 
 let repos = [];                 // [{path, title, side}] in Home order
 const status = new Map();       // path -> latest status
-const fetchingPaths = new Set();
-let loading = false, fetching = false, dragPath = null;
+let loading = false, dragPath = null;
 
 function rel(t) {
   if (!t) return 'never';
@@ -60,8 +59,7 @@ function cardHtml(r) {
       + `<div class="row">${work}</div>`
       + (s.last ? `<div class="last" title="${esc(s.last.subject)} · ${esc(s.last.author)}">Last commit: <b>${esc(s.last.subject)}</b> · ${rel(s.last.t)}</div>` : '');
   }
-  const f = fetchingPaths.has(r.path);
-  const foot = `<div class="foot">${f ? '<span class="spin"></span>Fetching…' : `Fetched ${s && s.ok ? rel(s.lastFetch) : '—'}`}`
+  const foot = `<div class="foot">Fetched ${s && s.ok ? rel(s.lastFetch) : '—'}`
     + (s && s.fetchError ? ` · <span class="bad" title="${esc(s.fetchError)}">fetch failed</span>` : '') + '</div>';
   return `<div class="${cls}" tabindex="0" draggable="true" data-path="${esc(r.path)}" title="Click to open · middle-click: new window">`
     + `<div class="top"><span class="name">${esc(r.title)}</span>${SIDE[r.side] ? `<span class="side" title="git runs ${r.side === 'wsl' ? 'in WSL' : 'on Windows'}">${SIDE[r.side]}</span>` : ''}`
@@ -76,25 +74,10 @@ function render() {
   $('grid').innerHTML = shown.map(cardHtml).join('');
   $('empty').hidden = repos.length > 0;
   $('count').textContent = repos.length ? `${q ? shown.length + ' of ' : ''}${repos.length}` : '';
-  $('fetchAll').disabled = fetching || !repos.length;
-  $('fetchLabel').textContent = fetching ? `Fetching… ${repos.length - fetchingPaths.size}/${repos.length}` : 'Fetch all';
+  $('nRepos').textContent = repos.length || '';
   renderIssues(); // "⑂ checked out in" follows the repositories' branches
+  renderGithub(); // "On Home" follows the repositories' remotes
 }
-
-async function fetchAll() {
-  if (fetching || !repos.length) return;
-  fetching = true;
-  repos.forEach(r => fetchingPaths.add(r.path));
-  render();
-  try { await api.fetchAll(); } finally {
-    fetching = false;
-    fetchingPaths.clear();
-    render();
-    const failed = repos.filter(r => (status.get(r.path) || {}).fetchError).length;
-    toast(failed ? `Fetched ${repos.length - failed} of ${repos.length} (${failed} failed: hover "fetch failed" for why)` : `Fetched all ${repos.length} repositories`);
-  }
-}
-api.onUpdate(s => { status.set(s.path, s); fetchingPaths.delete(s.path); render(); });
 
 async function add() {
   const r = await api.add();
@@ -135,9 +118,12 @@ document.addEventListener('keydown', e => {
   if (e.key === 'Escape') {
     if (!$('dlg').hidden) { closeDialog(); return; }
     $('menu').hidden = true;
-    if (document.activeElement === $('filter')) { $('filter').value = ''; render(); }
+    const a = document.activeElement;
+    if (a && ['filter', 'ifilter', 'gfilter'].includes(a.id)) { a.value = ''; a.dispatchEvent(new Event('input')); a.blur(); }
   }
-  if (e.key === '/' && $('dlg').hidden && document.activeElement !== $('filter')) { e.preventDefault(); $('filter').focus(); }
+  // "/" filters the view being shown
+  const f = VIEW === 'jira' ? $('ifilter') : VIEW === 'github' ? $('gfilter') : $('filter');
+  if (e.key === '/' && $('dlg').hidden && !f.hidden && document.activeElement !== f) { e.preventDefault(); f.focus(); }
 });
 
 // drag cards to reorder Home
@@ -190,6 +176,7 @@ async function openIntegrations(then, tab) {
 }
 async function connected(status) {
   toast(`GitHub connected as @${status.github.login}`);
+  loadGithub(true);
   IN.device = null;
   if (IN.then) { const t = IN.then; IN.then = null; closeDialog(); t(); } else renderIntegrations(status);
 }
@@ -279,7 +266,7 @@ function renderIntegrations(st) {
   if ($('ghCid')) $('ghCid').addEventListener('keydown', e => { if (e.key === 'Enter') $('ghCidSave').click(); });
   on('ghReopen', () => window.open(d.verificationUri, '_blank'));
   on('ghCancel', async () => { await api.githubDeviceCancel(); IN.device = null; renderIntegrations(await api.integrations()); });
-  on('ghOff', async () => { renderIntegrations(await api.githubDisconnect()); toast('GitHub disconnected'); });
+  on('ghOff', async () => { renderIntegrations(await api.githubDisconnect()); toast('GitHub disconnected'); GH.list = null; loadGithub(); });
 }
 // Jira: site + email + API token; then the "Start work" branch name settings
 const SAMPLE = { key: 'CPQ-571', summary: 'Display Cost Price and Sell Price on Quote Items', type: 'Story', project: 'CPQ' };
@@ -363,7 +350,7 @@ async function loadIssues(fresh) {
   renderIssues();
   try {
     const r = await api.jiraIssues(fresh);
-    if (r && r.ok) Object.assign(ISS, { list: r.issues, error: '', connected: true });
+    if (r && r.ok) Object.assign(ISS, { list: r.issues, error: '', connected: true, site: r.site });
     else if (r && r.notConnected) Object.assign(ISS, { list: null, error: '', connected: false });
     else Object.assign(ISS, { error: (r && r.error) || 'Could not load your issues.', connected: true });
   } finally {
@@ -381,29 +368,33 @@ function issueHtml(i) {
   const [pg, pc] = PRIO[(i.priority || '').toLowerCase()] || ['', ''];
   const on = checkedOutIn(i.key);
   return `<div class="issue" data-key="${esc(i.key)}" title="Click to start work: create its branch">`
-    + `<div class="itop"><span class="itype" style="background:${color}" title="${esc(i.type)}">${esc(glyph)}</span>`
+    + `<span class="itype" style="background:${color}" title="${esc(i.type)}">${esc(glyph)}</span>`
     + `<a class="ikey" href="${esc(i.url)}" target="_blank" title="Open in Jira">${esc(i.key)}</a>`
-    + (i.parent ? `<span class="mut" title="${esc(i.parent.summary)}">in ${esc(i.parent.key)}</span>` : '')
-    + (pg ? `<span class="iprio" style="color:${pc}" title="Priority: ${esc(i.priority)}">${pg} ${esc(i.priority)}</span>` : '') + '</div>'
-    + `<div class="isum">${esc(i.summary)}</div>`
-    + `<div class="imeta"><span class="ist ${esc(i.statusCat)}">${esc(i.status)}</span><span>updated ${rel(i.updated / 1000)}</span>`
-    + (on.length ? `<span class="ion" title="Its branch is checked out in ${esc(on.join(', '))}">⑂ ${esc(on.join(', '))}</span>` : '') + '</div>'
-    + '<button class="btn primary igo" data-start>Start work</button></div>';
+    + `<div class="isum"><div title="${esc(i.summary)}">${esc(i.summary)}</div>`
+    + (i.parent ? `<small title="${esc(i.parent.summary)}">in ${esc(i.parent.key)} · ${esc(i.parent.summary)}</small>` : '') + '</div>'
+    + `<span class="ist ${esc(i.statusCat)}" title="${esc(i.status)}">${esc(i.status)}</span>`
+    + `<span class="iprio" style="color:${pc}" title="Priority: ${esc(i.priority)}">${pg ? pg + ' ' + esc(i.priority) : ''}</span>`
+    + `<span class="iupd" title="Updated ${new Date(i.updated).toLocaleString()}">${rel(i.updated / 1000)}</span>`
+    + `<span class="ion" title="${on.length ? 'Its branch is checked out in ' + esc(on.join(', ')) : ''}">${on.length ? '⑂ ' + esc(on.join(', ')) : ''}</span>`
+    + '<button class="btn igo" data-start>Start work</button></div>';
 }
 function renderIssues() {
-  const box = $('ilist');
+  const box = $('ilist'), n = $('nJira');
   $('ireload').hidden = $('ifilter').hidden = !ISS.connected;
-  $('ireload').classList.toggle('spinning', ISS.loading);
+  $('ireload').disabled = ISS.loading;
+  $('ireload').textContent = ISS.loading ? 'Loading…' : '↻ Reload';
+  $('isite').textContent = ISS.site ? ISS.site.replace('https://', '') : '';
+  n.textContent = ISS.connected === false ? 'connect' : ISS.list ? ISS.list.length : '';
   if (ISS.connected === false) {
     $('icount').textContent = '';
-    box.innerHTML = '<div class="icta"><div>Connect Jira to see the issues assigned to you here, and create the branch for one in a click.</div>'
+    box.innerHTML = '<div class="icta"><b>Jira</b><div>Connect Jira to see the issues assigned to you here, and create the branch for one in a click.</div>'
       + '<button class="btn primary" id="iconnect">Connect Jira…</button></div>';
     return;
   }
   if (!ISS.list) {
     box.innerHTML = ISS.error
       ? `<div class="icta"><div class="err">${esc(ISS.error)}</div><button class="btn" id="iretry">Try again</button></div>`
-      : '<div style="padding:8px 10px;display:flex;flex-direction:column;gap:10px"><div class="skel" style="width:70%"></div><div class="skel" style="width:90%"></div><div class="skel" style="width:60%"></div></div>';
+      : '<div class="jrows" style="padding:14px;display:flex;flex-direction:column;gap:12px"><div class="skel" style="width:70%"></div><div class="skel" style="width:90%"></div><div class="skel" style="width:60%"></div></div>';
     return;
   }
   const q = $('ifilter').value.trim().toLowerCase();
@@ -411,8 +402,8 @@ function renderIssues() {
   $('icount').textContent = q ? `${list.length} of ${ISS.list.length}` : ISS.list.length;
   const groups = GROUPS.map(([cat, title]) => [title, list.filter(i => i.statusCat === cat)])
     .concat([['Other', list.filter(i => !GROUPS.some(([c]) => c === i.statusCat))]]);
-  box.innerHTML = (ISS.error ? `<div class="err" style="margin:4px 8px">${esc(ISS.error)}</div>` : '')
-    + (groups.filter(([, l]) => l.length).map(([title, l]) => `<div class="igroup">${title}<span>${l.length}</span></div>${l.map(issueHtml).join('')}`).join('')
+  box.innerHTML = (ISS.error ? `<div class="err" style="margin-bottom:8px">${esc(ISS.error)}</div>` : '')
+    + (groups.filter(([, l]) => l.length).map(([title, l]) => `<div class="igroup">${title}<span>${l.length}</span></div><div class="jrows">${l.map(issueHtml).join('')}</div>`).join('')
       || `<div class="icta">${q ? 'No issues match.' : 'Nothing assigned to you that is still open. 🎉'}</div>`);
 }
 $('ilist').addEventListener('click', e => {
@@ -424,6 +415,98 @@ $('ilist').addEventListener('click', e => {
 });
 $('ifilter').addEventListener('input', renderIssues);
 $('ireload').addEventListener('click', () => loadIssues(true));
+
+// ------------------------------------------------------------------ GitHub view: your repositories, cloned or not
+
+const GH = { list: null, error: '', connected: null, login: '', loading: false };
+/** "owner/name" (lowercase) of a GitHub remote URL (https, ssh, scp-style), else null. */
+function ghSlug(url) {
+  const m = /github\.com[/:]([^/]+)\/([^/]+?)(?:\.git)?\/?$/i.exec(url || '');
+  return m ? (m[1] + '/' + m[2]).toLowerCase() : null;
+}
+async function loadGithub(fresh) {
+  if (GH.loading) return;
+  GH.loading = true;
+  renderGithub();
+  try {
+    const st = await api.integrations();
+    GH.connected = st.github.connected;
+    GH.login = st.github.login || '';
+    if (!GH.connected) { GH.list = null; return; }
+    const r = await api.githubRepos(fresh);
+    if (r && r.ok) Object.assign(GH, { list: r.repos, error: '' });
+    else GH.error = (r && r.error) || 'Could not load your repositories.';
+  } finally {
+    GH.loading = false;
+    renderGithub();
+  }
+}
+function renderGithub() {
+  const box = $('glist');
+  $('greload').hidden = $('gfilter').hidden = !GH.connected;
+  $('greload').disabled = GH.loading;
+  $('greload').textContent = GH.loading ? 'Loading…' : '↻ Reload';
+  $('glogin').textContent = GH.login ? '@' + GH.login : '';
+  $('nGithub').textContent = GH.connected === false ? 'connect' : GH.list ? GH.list.length : '';
+  if (GH.connected === false) {
+    $('gcount').textContent = '';
+    box.innerHTML = '<div class="icta"><b>GitHub</b><div>Connect GitHub to see your repositories here (yours, your organizations\') and clone any of them in a click.</div>'
+      + '<button class="btn primary" id="gconnect">Connect GitHub…</button></div>';
+    return;
+  }
+  if (!GH.list) {
+    box.innerHTML = GH.error
+      ? `<div class="icta"><div class="err">${esc(GH.error)}</div><button class="btn" id="gretry">Try again</button></div>`
+      : '<div class="jrows" style="padding:14px;display:flex;flex-direction:column;gap:12px"><div class="skel" style="width:60%"></div><div class="skel" style="width:85%"></div><div class="skel" style="width:50%"></div></div>';
+    return;
+  }
+  // which of them are already on Home (matched by their origin URL)
+  const local = new Map();
+  for (const r of repos) { const s = status.get(r.path), k = s && ghSlug(s.remote); if (k && !local.has(k)) local.set(k, r); }
+  const q = $('gfilter').value.trim().toLowerCase();
+  const list = GH.list.filter(r => !q || r.fullName.toLowerCase().includes(q) || r.description.toLowerCase().includes(q));
+  $('gcount').textContent = q ? `${list.length} of ${GH.list.length}` : GH.list.length;
+  const row = r => {
+    const here = local.get(r.fullName.toLowerCase());
+    return `<div class="grow" data-full="${esc(r.fullName)}"><div style="min-width:0"><div class="gname"><span>${esc(r.fullName)}</span>`
+      + (r.private ? '<span class="tag">private</span>' : '') + (r.fork ? '<span class="tag">fork</span>' : '') + (r.archived ? '<span class="tag">archived</span>' : '') + '</div>'
+      + `<div class="gdesc">${esc(r.description || 'No description')}</div></div>`
+      + `<span class="iupd" title="Last push">pushed ${rel(Date.parse(r.pushedAt) / 1000)}</span>`
+      + (here ? `<button class="btn gact" data-open="${esc(here.path)}" title="On Home as ${esc(here.title)}">Open</button>`
+        : '<button class="btn gact" data-clone>Clone…</button>') + '</div>';
+  };
+  const onHome = list.filter(r => local.has(r.fullName.toLowerCase())), rest = list.filter(r => !local.has(r.fullName.toLowerCase()));
+  box.innerHTML = (GH.error ? `<div class="err" style="margin-bottom:8px">${esc(GH.error)}</div>` : '')
+    + (onHome.length ? `<div class="igroup">On Home<span>${onHome.length}</span></div><div class="jrows">${onHome.map(row).join('')}</div>` : '')
+    + (rest.length ? `<div class="igroup">Not cloned<span>${rest.length}</span></div><div class="jrows">${rest.slice(0, 300).map(row).join('')}</div>` : '')
+    || `<div class="icta">${q ? 'No repositories match.' : 'No repositories.'}</div>`;
+}
+$('glist').addEventListener('click', e => {
+  if (e.target.closest('#gconnect')) return openIntegrations(() => { setView('github'); loadGithub(true); }, 'github');
+  if (e.target.closest('#gretry')) return loadGithub(true);
+  const open = e.target.closest('[data-open]');
+  if (open) return api.open(open.dataset.open);
+  const row = e.target.closest('.grow');
+  if (row && e.target.closest('[data-clone]')) openClone(GH.list.find(r => r.fullName === row.dataset.full));
+});
+$('gfilter').addEventListener('input', renderGithub);
+$('greload').addEventListener('click', () => loadGithub(true));
+
+// ------------------------------------------------------------------ views: Repositories, Jira, GitHub
+
+let VIEW = (() => { try { return localStorage.getItem('gg:homeView') || 'repos'; } catch { return 'repos'; } })();
+function setView(v) {
+  if (!['repos', 'jira', 'github'].includes(v)) v = 'repos';
+  VIEW = v;
+  try { localStorage.setItem('gg:homeView', v); } catch { /* storage unavailable */ }
+  document.querySelectorAll('#views button').forEach(b => b.classList.toggle('on', b.dataset.view === v));
+  $('vRepos').hidden = v !== 'repos';
+  $('vJira').hidden = v !== 'jira';
+  $('vGithub').hidden = v !== 'github';
+  if (v === 'github' && !GH.list && !GH.loading) loadGithub(false);
+  if (v === 'jira' && !ISS.list && !ISS.loading) loadIssues();
+}
+$('views').addEventListener('click', e => { const b = e.target.closest('[data-view]'); if (b) setView(b.dataset.view); });
 
 // ------------------------------------------------------------------ Start work: the issue's branch
 
@@ -496,10 +579,11 @@ async function runStart() {
 let CL = null;
 const repoName = url => (url.trim().replace(/\/+$/, '').split(/[/:]/).pop() || '').replace(/\.git$/, '').replace(/[^\w.-]/g, '-');
 
-async function openClone() {
+async function openClone(pre) {
   const [st, def] = await Promise.all([api.integrations(), api.cloneDefaults()]);
   CL = { connected: st.github.connected, login: st.github.login, mode: st.github.connected ? 'github' : 'url', repos: null, reposError: '',
     sel: null, url: '', name: '', nameEdited: false, parent: def.parent, open: true, busy: false, error: '' };
+  if (pre) Object.assign(CL, { mode: 'github', sel: pre, url: pre.cloneUrl, name: pre.name }); // from the GitHub view
   renderClone();
   if (CL.connected) loadRepos(false);
 }
@@ -601,13 +685,13 @@ $('dlg').addEventListener('click', async e => {
 });
 $('dlg').addEventListener('dblclick', e => { if (CL && e.target.closest('.ritem[data-full]') && !$('clGo').disabled) runClone(); });
 
-$('cloneBtn').addEventListener('click', openClone);
+$('cloneBtn').addEventListener('click', () => openClone());
 $('intBtn').addEventListener('click', () => openIntegrations());
 $('filter').addEventListener('input', render);
-$('fetchAll').addEventListener('click', fetchAll);
 $('add').addEventListener('click', add);
 $('add2').addEventListener('click', add);
 api.onRefresh(refresh);
+setView(VIEW);
 // keep the cards current while Home is the thing being looked at
-setInterval(() => { if (document.hasFocus() && !fetching) refresh(); }, 60000);
+setInterval(() => { if (document.hasFocus()) refresh(); }, 60000);
 refresh();

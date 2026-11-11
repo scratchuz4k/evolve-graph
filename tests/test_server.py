@@ -584,6 +584,7 @@ class WriteTest(unittest.TestCase):
         self.assertEqual((s['ok'], s['branch'], s['upstream']), (True, 'main', 'origin/main'))
         self.assertEqual((s['ahead'], s['behind'], s['dirty'], s['conflicts'], s['op']), (0, 1, 1, 0, None))
         self.assertEqual(s['last']['subject'], 'first')
+        self.assertEqual(s['remote'], self.origin)
         self.assertIsInstance(s['lastFetch'], int)
         self.assertNotIn('fetchError', s)
         missing = os.path.join(self.tmp, 'nope')
