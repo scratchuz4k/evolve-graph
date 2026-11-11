@@ -44,6 +44,7 @@ async function call({ site, email, token }, pathname, { method = 'GET', body, fe
     try { const j = await r.json(); msg = (j.errorMessages || []).join(' ') || Object.values(j.errors || {}).join(' '); } catch { /* not JSON */ }
     throw new Error(`Jira answered ${r.status} ${r.statusText}${msg ? ': ' + msg : ''}.`);
   }
+  if (r.status === 204) return null; // e.g. a transition applied
   return r.json();
 }
 
@@ -204,4 +205,86 @@ function branchName(issue, template = DEFAULT_TEMPLATE, max = DEFAULT_MAX) {
   return s || String(issue.key);
 }
 
-module.exports = { normalizeSite, call, whoami, myIssues, boards, boardBacklog, issueDetail, mapIssue, branchName, words, MY_ISSUES_JQL, DEFAULT_TEMPLATE, DEFAULT_MAX };
+/**
+ * The issue key a branch name carries ("feature/CPQ-571-fix-total" → "CPQ-571"), or null.
+ * Keys are matched as branchName() writes them: uppercase project key, not glued to other
+ * letters or digits. The first key wins.
+ */
+function keyFromBranch(branch) {
+  const m = /(?:^|[^A-Za-z0-9])([A-Z][A-Z0-9_]*-[1-9]\d*)(?![0-9])/.exec(String(branch || ''));
+  return m ? m[1] : null;
+}
+
+const STATUS_FIELDS = ['summary', 'status', 'issuetype', 'assignee', 'project'];
+
+/**
+ * Status of many issues with one JQL search per 100 keys: {KEY: issue}. Keys Jira doesn't
+ * know (or you can't see) are left out; Jira refuses the whole query for them, so the search
+ * runs again without the keys its error names.
+ */
+async function issueStatuses(creds, keys, fetchImpl) {
+  const want = [...new Set((keys || []).filter(k => KEY_RE.test(String(k))))];
+  const out = {};
+  for (let i = 0; i < want.length; i += 100) {
+    let batch = want.slice(i, i + 100);
+    for (let tries = 0; batch.length && tries < 5; tries++) {
+      try {
+        const res = await call(creds, '/rest/api/3/search/jql', {
+          method: 'POST', fetchImpl, body: { jql: `key in (${batch.join(',')})`, maxResults: 100, fields: STATUS_FIELDS },
+        });
+        for (const it of res.issues || []) out[it.key] = mapIssue(creds, it);
+        break;
+      } catch (e) {
+        if (!/\b400\b/.test(e.message)) throw e;
+        const bad = new Set((e.message.match(/[A-Z][A-Z0-9_]*-\d+/g) || []).filter(k => batch.includes(k)));
+        if (!bad.size) throw e;
+        batch = batch.filter(k => !bad.has(k));
+      }
+    }
+  }
+  return out;
+}
+
+/** What an issue can move to now: [{id, name, to, toCat}] (Jira's workflow order). */
+async function transitions(creds, key, fetchImpl) {
+  if (!KEY_RE.test(String(key))) throw new Error(`"${key}" is not an issue key.`);
+  const r = await call(creds, `/rest/api/3/issue/${key}/transitions`, { fetchImpl });
+  return (r.transitions || []).filter(t => t.isAvailable !== false).map(t => ({
+    id: String(t.id), name: t.name || '',
+    to: t.to ? t.to.name || '' : '', toCat: t.to && t.to.statusCategory ? t.to.statusCategory.key : 'new',
+  }));
+}
+
+/** Apply a transition (by id) to an issue. */
+async function transition(creds, key, id, fetchImpl) {
+  if (!KEY_RE.test(String(key))) throw new Error(`"${key}" is not an issue key.`);
+  if (!/^\d+$/.test(String(id))) throw new Error('Choose a transition.');
+  await call(creds, `/rest/api/3/issue/${key}/transitions`, { method: 'POST', fetchImpl, body: { transition: { id: String(id) } } });
+}
+
+/** The transition called `name`, or else the one that leads to a status called `name` (any case). */
+function pickTransition(list, name) {
+  const n = String(name || '').trim().toLowerCase();
+  if (!n) return null;
+  return list.find(t => t.name.toLowerCase() === n) || list.find(t => t.to.toLowerCase() === n) || null;
+}
+
+/**
+ * "After Push, move the issue to": moves `key` with the transition (or to the status) named
+ * `name`. Resolves {moved, from, to} or {moved: false, reason} when there is nothing to do.
+ */
+async function moveIssueTo(creds, key, name, fetchImpl) {
+  const now = (await issueStatuses(creds, [key], fetchImpl))[key];
+  if (!now) return { moved: false, reason: `${key} is not in Jira (or you can't see it)` };
+  if (now.status.toLowerCase() === String(name).trim().toLowerCase()) return { moved: false, reason: `${key} is already ${now.status}` };
+  const t = pickTransition(await transitions(creds, key, fetchImpl), name);
+  if (!t) return { moved: false, reason: `${key} (${now.status}) can't move to "${name}" from there` };
+  await transition(creds, key, t.id, fetchImpl);
+  return { moved: true, from: now.status, to: t.to || t.name };
+}
+
+module.exports = {
+  normalizeSite, call, whoami, myIssues, boards, boardBacklog, issueDetail, mapIssue, branchName, words,
+  keyFromBranch, issueStatuses, transitions, transition, pickTransition, moveIssueTo,
+  MY_ISSUES_JQL, DEFAULT_TEMPLATE, DEFAULT_MAX,
+};

@@ -50,3 +50,14 @@ contextBridge.exposeInMainWorld('homeApi', {
   clone: opts => ipcRenderer.invoke('clone:run', opts),
   onCloneProgress: cb => ipcRenderer.on('clone:progress', (_, text) => cb(text)),
 });
+
+// Jira in repository views (main.js answers only repo views): the checked-out branch's issue,
+// status dots on branches, Move to…, and the After Push move
+contextBridge.exposeInMainWorld('jiraApi', {
+  info: () => ipcRenderer.invoke('jira:repo:info'),
+  statuses: (branches, fresh) => ipcRenderer.invoke('jira:repo:statuses', branches, !!fresh),
+  issue: (key, fresh) => ipcRenderer.invoke('jira:repo:issue', key, !!fresh),
+  transitions: key => ipcRenderer.invoke('jira:repo:transitions', key),
+  transition: (key, id) => ipcRenderer.invoke('jira:repo:transition', key, id),
+  afterPush: branch => ipcRenderer.invoke('jira:repo:afterPush', branch),
+});

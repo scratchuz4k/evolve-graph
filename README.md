@@ -155,6 +155,11 @@ npm run shortcut     # adds "git-graph" to the Start menu (remove: scripts\insta
     limit; default 60); the default branch to start from (default `dev`). Live example.
     Default template `{key}-{Summary}` → `CPQ-571-Display-Cost-Price-and-Sell-Price-on-Quote-Items`.
     Accents are dropped; spaces and characters git refuses become `-`.
+  - **After Push: move the issue** (off by default): a transition or status name (suggestions
+    from your issues' statuses), e.g. `Code Review`. After a successful Push of a branch that
+    names an issue, that issue is moved with the transition of that name, or else the one leading
+    to a status of that name; a toast says what happened (moved, already there, no such
+    transition from its status, or Jira's error).
 - **My issues** (Home view, under the repositories): open issues assigned to you
   (`assignee = currentUser() AND statusCategory != Done`), grouped In progress / To do, newest
   update first, with type, priority, status, parent. Filter box, ↻ reloads (otherwise cached a
@@ -187,6 +192,23 @@ npm run shortcut     # adds "git-graph" to the Start menu (remove: scripts\insta
   - Uncommitted changes come along when they don't conflict. Then the repository opens. Jira
     itself isn't changed (no transition, no assignment). Runs `server.py --branches REPO` and
     `server.py --start-branch REPO NAME BASE [--fetch]` on the repository's side.
+- **In a repository** (with Jira connected), a branch names an issue when its name has the key
+  as the branch name template writes it: uppercase, not glued to other letters or digits
+  (`feature/CPQ-571-fix-total`, `CPQ-571-Display-…`, `story/CPQ-571`; the first key wins):
+  - The checked-out branch's issue: a pill next to the repository name (key + status) and a card
+    at the top of the working tree panel (key, status, summary, assignee, type, ↗ opens it in
+    Jira). Click the key, the summary or the pill for the **full ticket** in the drawer (the same
+    details as the ticket drawer on Home; ↻ reloads; linked issues, sub-tasks and the parent
+    open there too).
+  - **Move to…**: click the status (card or ticket) for the issue's transitions now
+    (`Transition → Status`); picking one applies it and refreshes the dots, the card and Home.
+  - **Status dots** on local branches in the sidebar: grey to do, blue in progress, green done;
+    key, status and summary on hover. One JQL search (`key in (…)`) for all the branches, cached a
+    minute (re-asked when the branches change, and every 1½ minutes while the window is shown).
+    Keys Jira doesn't know or you can't see get no dot.
+  - **Commit summary**: on such a branch an empty summary starts as `CPQ-571: ` (cursor after
+    it). Only once per branch: what you type, or deleting it, is kept. The prefix alone doesn't
+    count as a message (Commit stays disabled; Amend still starts from the last message).
 - **GitHub view**: your GitHub repositories, split into **On Home** (matched by the origin URL of
   your Home repositories: **Open**) and **Not cloned** (**Clone…** opens Clone with it picked).
   Search box, ↻ reloads.
@@ -224,6 +246,10 @@ npm run shortcut     # adds "git-graph" to the Start menu (remove: scripts\insta
   `SMOKE JIRA` checks the Jira tab, the branch name preview, My issues and Start work with
   made-up issues (nothing is sent to Jira and no branch is created); with the fixture it finds
   the CPQ-571 branch that's only on origin and suggests `…-2` for a new one.
+  With Jira connected and a checked-out branch naming a real issue, `SMOKE JIRA REPO` reports
+  the pill, the sidebar dots, the card and the summary prefill (and `GG_SMOKE_SHOT` saves the
+  card, the Move to… menu and the ticket), and `SMOKE JIRA AFTER PUSH` runs the After Push move
+  against Jira with the issue's own status as target, so nothing moves.
 
 If `node_modules\electron\dist\electron.exe` is missing after `npm install`, run
 `node node_modules/electron/install.js` (the postinstall script does this).
@@ -266,13 +292,14 @@ web/style.css      styles, dark default + light via prefers-color-scheme
 web/app.js         UI: virtualized commit list, sidebar, commit drawer, diff view, search
 web/layout.js      lane algorithm (pure function, unit tested)
 web/conflict.js    conflict-marker parser for the conflict editor (unit tested)
+web/jira.*         Jira in the repository view: issue pill + card + ticket, sidebar dots, summary prefill, Move to…, After Push (desktop only)
 web/sw.js          service worker for the browser install (not used in Electron)
 web/manifest.webmanifest, web/icon*.{svg,png}
 desktop/main.js    Electron main: windows, Home, repo views (one server each), status runs, menu
-desktop/preload.js window.gitGraph (all pages) and window.homeApi (Home only) bridges
+desktop/preload.js window.gitGraph (all pages), window.homeApi (Home only) and window.jiraApi (repository views only) bridges
 desktop/home.*     Home: views (repository cards, Jira issues + Start work, GitHub repositories), add / remove / reorder, Integrations, Clone
 desktop/github.js  GitHub: device-flow sign-in, git's login, who am I, list repositories (main process only)
-desktop/jira.js    Jira Cloud: who am I, my open issues, branch names from a template (main process only)
+desktop/jira.js    Jira Cloud: who am I, my open issues, boards, tickets, branch names from a template, issue key of a branch, statuses, transitions (main process only)
 desktop/start.*    welcome / loading / error screen
 desktop/build/icon.ico
 desktop/scripts/install-shortcut.ps1
@@ -334,9 +361,6 @@ POSTs need the header `X-Git-Graph: 1`, return `{ok, output}`, or `{error}` with
 ## Ideas
 
 - Packaged installer (electron-builder) so it doesn't need `npm install`
-- Jira in the repository view: the current branch's issue in the drawer, status dots on sidebar
-  branches, commit summary pre-filled with `CPQ-571: `
-- Jira transitions (e.g. to Code Review after Push)
 - Quick switch between repositories (Ctrl+P) without going through Home
 - Avatars (Gravatar or GitHub)
 - Stash entries in the graph

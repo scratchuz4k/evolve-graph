@@ -106,6 +106,77 @@ test('issueDetail maps details, links, sub-tasks and newest comments first', asy
   await assert.rejects(jira.issueDetail(CREDS, '../x', fakeFetch()), /not an issue key/);
 });
 
+test('keyFromBranch finds the key the way branchName writes it', () => {
+  assert.equal(jira.keyFromBranch('feature/CPQ-571-fix-total'), 'CPQ-571');
+  assert.equal(jira.keyFromBranch('CPQ-571-Display-Cost-Price'), 'CPQ-571');
+  assert.equal(jira.keyFromBranch('bugfix/OPS_2-12'), 'OPS_2-12');
+  assert.equal(jira.keyFromBranch('story/CPQ-9'), 'CPQ-9');
+  assert.equal(jira.keyFromBranch('CPQ-1-then-CPQ-2'), 'CPQ-1');
+  // the template's own output round-trips
+  const issue = { key: 'AB-77', summary: 'Do the thing', type: 'Bug' };
+  for (const t of [undefined, 'feature/{key}-{summary}', '{type}/{key}', '{summary}-{key}']) assert.equal(jira.keyFromBranch(jira.branchName(issue, t)), 'AB-77');
+  for (const b of ['main', 'dev', 'release-2', 'feature/cpq-571-lowercase', 'xCPQ-571', 'CPQ-0', 'v1.2-3', '', null]) assert.equal(jira.keyFromBranch(b), null, String(b));
+});
+
+test('issueStatuses: one JQL search for many keys, mapped by key', async () => {
+  const f = fakeFetch([200, { issues: [
+    { key: 'CPQ-1', fields: { summary: 'One', status: { name: 'In Progress', statusCategory: { key: 'indeterminate' } } } },
+    { key: 'CPQ-2', fields: { summary: 'Two', status: { name: 'Done', statusCategory: { key: 'done' } }, assignee: { displayName: 'Ana' } } },
+  ] }]);
+  const r = await jira.issueStatuses(CREDS, ['CPQ-1', 'CPQ-2', 'CPQ-1', 'not a key'], f);
+  assert.equal(f.calls.length, 1);
+  assert.equal(f.calls[0].body.jql, 'key in (CPQ-1,CPQ-2)');
+  assert.deepEqual(Object.keys(r), ['CPQ-1', 'CPQ-2']);
+  assert.deepEqual([r['CPQ-1'].status, r['CPQ-1'].statusCat, r['CPQ-2'].statusCat, r['CPQ-2'].assignee.name], ['In Progress', 'indeterminate', 'done', 'Ana']);
+  assert.deepEqual(await jira.issueStatuses(CREDS, [], fakeFetch()), {});
+});
+
+test('issueStatuses drops keys Jira refuses and asks again', async () => {
+  const f = fakeFetch(
+    [400, { errorMessages: ["An issue with key 'CPQ-9999' does not exist for field 'key'.", "The issue key 'ZZZ-1' for field 'key' is invalid."] }],
+    [200, { issues: [{ key: 'CPQ-1', fields: { status: { name: 'To Do', statusCategory: { key: 'new' } } } }] }]);
+  const r = await jira.issueStatuses(CREDS, ['CPQ-1', 'CPQ-9999', 'ZZZ-1'], f);
+  assert.equal(f.calls[1].body.jql, 'key in (CPQ-1)');
+  assert.deepEqual(Object.keys(r), ['CPQ-1']);
+  // an error that names no key is not swallowed
+  await assert.rejects(jira.issueStatuses(CREDS, ['CPQ-1'], fakeFetch([400, { errorMessages: ['Something else'] }])), /Something else/);
+});
+
+test('transitions lists available moves; transition applies one', async () => {
+  const f = fakeFetch([200, { transitions: [
+    { id: '21', name: 'Start progress', to: { name: 'In Progress', statusCategory: { key: 'indeterminate' } } },
+    { id: '31', name: 'Ready for review', to: { name: 'Code Review', statusCategory: { key: 'indeterminate' } } },
+    { id: '41', name: 'Hidden', isAvailable: false, to: { name: 'Done' } },
+  ] }], [204, null]);
+  const list = await jira.transitions(CREDS, 'CPQ-571', f);
+  assert.match(f.calls[0].url, /\/rest\/api\/3\/issue\/CPQ-571\/transitions$/);
+  assert.deepEqual(list.map(t => [t.id, t.name, t.to, t.toCat]), [['21', 'Start progress', 'In Progress', 'indeterminate'], ['31', 'Ready for review', 'Code Review', 'indeterminate']]);
+  await jira.transition(CREDS, 'CPQ-571', '31', f);
+  assert.equal(f.calls[1].method, 'POST');
+  assert.deepEqual(f.calls[1].body, { transition: { id: '31' } });
+  await assert.rejects(jira.transitions(CREDS, 'cpq/../x', fakeFetch()), /not an issue key/);
+  await assert.rejects(jira.transition(CREDS, 'CPQ-1', 'x', fakeFetch()), /Choose a transition/);
+  // by transition name first, else by the status it leads to, any case
+  assert.equal(jira.pickTransition(list, 'ready for review').id, '31');
+  assert.equal(jira.pickTransition(list, 'Code review').id, '31');
+  assert.equal(jira.pickTransition(list, 'Done'), null);
+  assert.equal(jira.pickTransition(list, ''), null);
+});
+
+test('moveIssueTo moves after a push, or says why not', async () => {
+  const st = name => [200, { issues: [{ key: 'CPQ-571', fields: { status: { name, statusCategory: { key: 'indeterminate' } } } }] }];
+  const tr = [200, { transitions: [{ id: '31', name: 'Ready for review', to: { name: 'Code Review' } }] }];
+  const f = fakeFetch(st('In Progress'), tr, [204, null]);
+  assert.deepEqual(await jira.moveIssueTo(CREDS, 'CPQ-571', 'Code Review', f), { moved: true, from: 'In Progress', to: 'Code Review' });
+  assert.deepEqual(f.calls[2].body, { transition: { id: '31' } });
+  const already = await jira.moveIssueTo(CREDS, 'CPQ-571', 'code review', fakeFetch(st('Code Review')));
+  assert.deepEqual([already.moved, already.reason], [false, 'CPQ-571 is already Code Review']);
+  const cant = await jira.moveIssueTo(CREDS, 'CPQ-571', 'Done', fakeFetch(st('In Progress'), tr));
+  assert.match(cant.reason, /can't move to "Done"/);
+  const gone = await jira.moveIssueTo(CREDS, 'CPQ-571', 'Done', fakeFetch([200, { issues: [] }]));
+  assert.match(gone.reason, /not in Jira/);
+});
+
 test('branchName follows the template and stays a valid git branch name', () => {
   const issue = { key: 'CPQ-571', summary: 'Display Cost Price and Sell Price on Quote Items', type: 'Story', project: 'CPQ' };
   assert.equal(jira.branchName(issue), 'CPQ-571-Display-Cost-Price-and-Sell-Price-on-Quote-Items');
