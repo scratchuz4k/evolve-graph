@@ -1,8 +1,8 @@
 // Service worker: lets the installed app open its window even when the server is down
 // (the page then shows how to start it). Network first, so UI edits are never stale;
 // the cache is only an offline fallback. /api/ is never cached.
-const CACHE = 'evolve-graph-v5';
-const SHELL = ['/', '/style.css', '/app.js', '/layout.js', '/conflict.js', '/ci.js', '/jira.js', '/jira.css', '/manifest.webmanifest', '/icon.svg', '/icon-192.png'];
+const CACHE = 'evolve-graph-v6';
+const SHELL = ['/', '/style.css', '/app.js', '/layout.js', '/conflict.js', '/ci.js', '/jira.js', '/jira.css', '/openin.js', '/manifest.webmanifest', '/icon.svg', '/icon-192.png'];
 
 self.addEventListener('install', e => {
   e.waitUntil(caches.open(CACHE).then(c => c.addAll(SHELL)).then(() => self.skipWaiting()));

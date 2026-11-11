@@ -17,6 +17,7 @@ const fs = require('node:fs');
 const path = require('node:path');
 const github = require('./github');
 const jira = require('./jira');
+const setupOpen = require('./launch');
 
 const IS_WIN = process.platform === 'win32';
 const IS_MAC = process.platform === 'darwin';
@@ -373,6 +374,7 @@ function buildMenu() {
         IS_MAC ? { role: 'close' } : { role: 'quit' },
       ],
     },
+    opener.menu(), // Open in VS Code / terminal, editor and terminal settings (launch.js)
     {
       label: 'View', submenu: [
         {
@@ -402,6 +404,12 @@ const senderWin = e => winOf(BrowserWindow.fromWebContents(e.sender));
 const senderRepo = e => reposByWc.get(e.sender.id);
 /** Home-only calls must come from the window's own page (home.html), not a repo view. */
 const homeOf = e => { const W = senderWin(e); return W && e.sender === W.win.webContents ? W : null; };
+// Open in VS Code / terminal / Explorer (IPC open:*, the Open menu)
+const opener = setupOpen({
+  ipcMain, shell, dialog, locate, senderRepo, homeOf, inWorkspace,
+  getState: () => state, saveState, buildMenu: () => buildMenu(),
+  currentRepo: w => currentRepo(winOf(w) || [...windows.values()][0]),
+});
 
 // from any page
 ipcMain.handle('gg:home', e => { const W = senderWin(e); if (W) showHome(W); });

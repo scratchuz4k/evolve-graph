@@ -87,9 +87,14 @@ async function add() {
 // ------------------------------------------------------------------ card actions
 
 const cardPath = e => { const c = e.target.closest('.card'); return c ? c.dataset.path : null; };
+let editorName = 'VS Code'; // Open → Editor in the app menu
+const readEditor = () => window.gitGraph.openInfo().then(r => { if (r) editorName = r.editor; }, () => {});
+readEditor();
+addEventListener('focus', readEditor);
 function showMenu(x, y, p) {
   const m = $('menu');
   m.innerHTML = '<button data-a="open">Open</button><button data-a="window">Open in new window</button>'
+    + `<hr><button data-a="editor">Open in ${esc(editorName)}</button><button data-a="terminal">Open in terminal</button>`
     + '<button data-a="reveal">Show in Explorer</button><hr><button data-a="remove" class="danger">Remove from Home (files stay)</button>';
   m.hidden = false;
   m.style.left = Math.min(x, innerWidth - m.offsetWidth - 6) + 'px';
@@ -101,6 +106,7 @@ function showMenu(x, y, p) {
     if (a.dataset.a === 'open') api.open(p);
     else if (a.dataset.a === 'window') api.openWindow(p);
     else if (a.dataset.a === 'reveal') api.reveal(p);
+    else if (a.dataset.a === 'editor' || a.dataset.a === 'terminal') api.openIn(p, a.dataset.a); // problems show as a message box
     else if (a.dataset.a === 'remove') { await api.remove(p); status.delete(p); await refresh(); }
   };
 }
