@@ -1,0 +1,1087 @@
+import { layout } from './layout.js';
+import { parseConflicts, choose, buildResult } from './conflict.js';
+
+const ROW = 28, LANE = 16, PAD = 14, PAGE = 1500;
+const DESKTOP = !!(window.gitGraph && window.gitGraph.desktop); // running inside the Electron shell
+const API = 7; // must match API_VERSION in server.py
+const OUTDATED = DESKTOP
+  ? "This window's git-graph server is running older code than the page.\n\nRestart it: View → Restart Server (Ctrl+Shift+R)."
+  : 'The git-graph server is running older code than this page.\n\nStop it (Ctrl+C) and start it again.';
+const COLORS = ['#4ea1ff', '#f78c40', '#57c785', '#e05d9e', '#b388ff', '#e2b340', '#36c2c2', '#ff6b6b', '#9ccc65', '#7986cb', '#f06292', '#4dd0e1'];
+const S = {
+  commits: [], rows: [], idx: new Map(), refs: [], state: null, sel: null, hasMore: false,
+  matches: [], mset: new Set(), mi: -1, dtok: 0, ftok: 0, fp: null, devfp: null, loading: false,
+  detail: null, closed: new Set(), sbq: '', selT: 0, offline: false,
+  busy: null, // name of the running write action (one at a time)
+  draft: { summary: '', desc: '', amend: false }, // commit message survives refreshes
+  pullMode: (() => { try { return localStorage.getItem('gg:pullMode') || 'ff'; } catch { return 'ff'; } })(),
+};
+const $ = q => document.querySelector(q);
+const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+const color = i => COLORS[((i % COLORS.length) + COLORS.length) % COLORS.length];
+const xc = j => PAD + j * LANE;
+const IC = {
+  pc: '<svg class="ic" viewBox="0 0 16 16"><path d="M3 3.5h10v6.5H3zM1.5 11.5h13v1.5h-13z" fill="currentColor"/></svg>',
+  cloud: '<svg class="ic" viewBox="0 0 16 16"><path d="M4.6 13h6.9a3 3 0 0 0 .3-6A4.4 4.4 0 0 0 3.4 8.3 2.4 2.4 0 0 0 4.6 13z" fill="currentColor"/></svg>',
+  tag: '<svg class="ic" viewBox="0 0 16 16"><path d="M2 2.5h5.5l6.5 6.5-5 5L2.5 7.5z" fill="none" stroke="currentColor" stroke-width="1.5"/><circle cx="5.3" cy="5.5" r="1.1" fill="currentColor"/></svg>',
+  check: '<svg class="ic" viewBox="0 0 16 16"><path d="M3 8.5l3 3 7-7" fill="none" stroke="currentColor" stroke-width="2"/></svg>',
+};
+
+// ------------------------------------------------------------------ helpers
+
+async function api(p) {
+  const r = await fetch(p, { cache: 'no-store' });
+  let j;
+  try { j = await r.json(); } catch { throw new Error(r.status + ' ' + r.statusText); }
+  if (!r.ok) throw new Error(j.error || r.statusText);
+  return j;
+}
+// Write calls. The custom header is what lets the server tell us apart from other websites.
+async function post(p, body) {
+  const r = await fetch(p, {
+    method: 'POST', cache: 'no-store',
+    headers: { 'Content-Type': 'application/json', 'X-Git-Graph': '1' },
+    body: JSON.stringify(body || {}),
+  });
+  if (r.status === 501) throw new Error(OUTDATED); // server predates the write API
+  let j;
+  try { j = await r.json(); } catch { throw new Error(r.status + ' ' + r.statusText); }
+  if (!r.ok) throw new Error(j.error || r.statusText);
+  return j;
+}
+// One dialog for errors (Close) and confirmations (Cancel / OK). confirmModal resolves true/false.
+let modalDone = null;
+function openModal(title, text, ok, cancel, tone) {
+  $('#mtitle').textContent = title;
+  $('#mtitle').className = 'mtitle ' + (tone || 'err');
+  $('#mout').textContent = text;
+  $('#mclose').textContent = ok;
+  $('#mclose').classList.toggle('primary', !!cancel);
+  $('#mclose').classList.remove('danger');
+  $('#mcancel').hidden = !cancel;
+  $('#modal').hidden = false;
+  $('#mclose').focus();
+}
+function showModal(title, text) {
+  if (modalDone) closeModal(false);
+  openModal(title, text, 'Close', false);
+}
+function confirmModal(title, text, ok, danger) {
+  if (modalDone) closeModal(false);
+  openModal(title, text, ok, true, 'ask');
+  $('#mclose').classList.toggle('danger', !!danger);
+  if (danger) $('#mcancel').focus(); // a stray Enter must not delete things
+  return new Promise(res => { modalDone = res; });
+}
+function closeModal(result) {
+  $('#modal').hidden = true;
+  const done = modalDone;
+  modalDone = null;
+  if (done) done(!!result);
+}
+const lastLine = s => (s || '').trim().split('\n').filter(Boolean).pop() || '';
+function toast(m) {
+  const t = $('#toast');
+  t.textContent = m; t.style.display = 'block';
+  clearTimeout(toast.t); toast.t = setTimeout(() => t.style.display = 'none', 3500);
+}
+function rel(t) {
+  const s = Date.now() / 1000 - t;
+  for (const [k, n] of [[31536000, 'y'], [2592000, 'mo'], [604800, 'w'], [86400, 'd'], [3600, 'h'], [60, 'm']]) if (s >= k) return Math.floor(s / k) + n + ' ago';
+  return 'just now';
+}
+const absd = t => new Date(t * 1000).toLocaleString();
+function avatar(n, e, lg) {
+  const ini = (n || '?').split(/\s+/).filter(Boolean).slice(0, 2).map(w => w[0]).join('').toUpperCase();
+  let h = 0;
+  for (const ch of (e || n || '')) h = (h * 31 + ch.charCodeAt(0)) | 0;
+  return `<span class="av${lg ? ' lg' : ''}" style="background:${color(Math.abs(h))}">${esc(ini)}</span>`;
+}
+
+// ------------------------------------------------------------------ graph + list
+
+function setCommits(cs) {
+  S.commits = cs;
+  S.idx = new Map(cs.map((c, i) => [c.h, i]));
+  const L = layout(cs);
+  S.rows = L.rows;
+  const gw = Math.min(PAD * 2 + (L.max - 1) * LANE, 420);
+  document.documentElement.style.setProperty('--gw', gw + 'px');
+  const H = (cs.length + (S.hasMore ? 1 : 0)) * ROW;
+  $('#spacer').style.height = H + 'px';
+  const g = $('#graph');
+  g.setAttribute('width', gw); g.setAttribute('height', Math.max(H, 1));
+  $('#count').textContent = `${cs.filter(c => !c.wip).length}${S.hasMore ? '+' : ''} commits`;
+  if ($('#q').value) doSearch(true);
+}
+
+function refsHtml(refs, ci, max = 3) {
+  if (!refs || !refs.length) return '';
+  // a local branch and its remote(s) on the same commit share one pill
+  const g = new Map();
+  for (const r of refs) {
+    if (r.type === 'branch' || r.type === 'remote') {
+      const k = 'b:' + r.short;
+      if (!g.has(k)) g.set(k, { short: r.short, local: false, cur: false, rem: [] });
+      const o = g.get(k);
+      if (r.type === 'branch') { o.local = true; o.cur = o.cur || !!r.current; } else o.rem.push(r.name);
+    } else if (r.type === 'tag') g.set('t:' + r.name, { tag: r.name });
+    else if (r.type === 'head') g.set('h', { head: true });
+  }
+  const items = [...g.values()].sort((a, b) => (b.cur || b.head ? 1 : 0) - (a.cur || a.head ? 1 : 0)), c = color(ci);
+  const one = o => o.tag
+    ? `<span class="ref tag" style="--c:${c}" title="tag ${esc(o.tag)}">${IC.tag}<span>${esc(o.tag)}</span></span>`
+    : o.head
+      ? `<span class="ref cur" style="--c:${c}" title="detached HEAD">HEAD</span>`
+      : `<span class="ref${o.cur ? ' cur' : ''}" style="--c:${c}" title="${esc([o.local ? o.short : '', ...o.rem].filter(Boolean).join(', '))}">${o.cur ? IC.check : ''}<span>${esc(o.short)}</span>${o.local ? IC.pc : ''}${o.rem.length ? IC.cloud : ''}</span>`;
+  let h = items.slice(0, max).map(one).join('');
+  if (items.length > max) h += `<span class="ref plus" title="${esc(items.slice(max).map(o => o.tag || o.short || 'HEAD').join(', '))}">+${items.length - max}</span>`;
+  return h;
+}
+
+function rowHtml(i) {
+  const c = S.commits[i], r = S.rows[i];
+  const cls = 'row cols' + (c.h === S.sel ? ' sel' : '') + (S.mset.has(i) ? ' hit' : '') + (c.wip ? ' wip' : '');
+  if (c.wip) {
+    const n = S.state.dirty, op = S.state.op ? `<span class="opflag">${S.state.op.toUpperCase()}</span> ` : '';
+    return `<div class="${cls}" data-i="${i}" style="top:${i * ROW}px"><div></div><div class="msg">${op}<span class="subj">// WIP · ${n} changed file${n == 1 ? '' : 's'}</span></div><div></div><div></div><div></div></div>`;
+  }
+  return `<div class="${cls}" data-i="${i}" style="top:${i * ROW}px"><div></div>`
+    + `<div class="msg" title="${esc(c.s)}">${refsHtml(c.refs, r.c)}<span class="subj">${esc(c.s)}</span></div>`
+    + `<div class="au">${avatar(c.an, c.ae)}<span>${esc(c.an)}</span></div>`
+    + `<div class="dtc" title="${absd(c.t)}">${rel(c.t)}</div><div class="sh">${c.h.slice(0, 7)}</div></div>`;
+}
+function segSvg(i, g) {
+  const x1 = xc(g.a), x2 = xc(g.b), y1 = i * ROW + ROW / 2, y2 = y1 + ROW, m = (y1 + y2) / 2;
+  const d = g.a === g.b ? `M${x1} ${y1}V${y2}` : `M${x1} ${y1}C${x1} ${m} ${x2} ${m} ${x2} ${y2}`;
+  return `<path d="${d}" stroke="${color(g.c)}"${g.d ? ' stroke-dasharray="3 3"' : ''}/>`;
+}
+function nodeSvg(i) {
+  const c = S.commits[i], r = S.rows[i], x = xc(r.k), y = i * ROW + ROW / 2, col = color(r.c);
+  if (c.wip) return `<circle cx="${x}" cy="${y}" r="6" fill="var(--bg)" stroke="${col}" stroke-width="2" stroke-dasharray="3 2"/>`;
+  let s = '';
+  if (S.state && c.h === S.state.head) s += `<circle cx="${x}" cy="${y}" r="9" fill="none" stroke="${col}" stroke-width="2"/>`;
+  s += c.p.length > 1
+    ? `<circle cx="${x}" cy="${y}" r="4" fill="${col}" stroke="var(--bg)" stroke-width="1.5"/>`
+    : `<circle cx="${x}" cy="${y}" r="6" fill="${col}" stroke="var(--bg)" stroke-width="2"/>`;
+  return s;
+}
+
+// Virtualized: only rows (and graph segments) in view are in the DOM.
+let raf = 0;
+function render() {
+  const vp = $('#vp'), top = vp.scrollTop, h = vp.clientHeight, N = S.commits.length;
+  $('#colhead').style.paddingRight = (vp.offsetWidth - vp.clientWidth) + 'px';
+  const s = Math.max(0, Math.floor(top / ROW) - 8), e = Math.min(N - 1, Math.ceil((top + h) / ROW) + 8);
+  let html = '';
+  for (let i = s; i <= e; i++) html += rowHtml(i);
+  if (S.hasMore) html += `<div class="row more" style="top:${N * ROW}px"><button class="btn" id="more">Load more commits</button></div>`;
+  $('#rows').innerHTML = html;
+  let p = '';
+  for (let i = Math.max(0, s - 1); i <= e; i++) for (const g of S.rows[i].segs) p += segSvg(i, g);
+  for (let i = s; i <= e; i++) p += nodeSvg(i);
+  $('#graph').innerHTML = p;
+  if (S.hasMore && e >= N - 3) loadMore();
+}
+const schedule = () => { if (!raf) raf = requestAnimationFrame(() => { raf = 0; render(); }); };
+
+function ensure(i) {
+  const vp = $('#vp'), y = i * ROW;
+  if (y < vp.scrollTop) vp.scrollTop = y - ROW;
+  else if (y + ROW > vp.scrollTop + vp.clientHeight) vp.scrollTop = y + 2 * ROW - vp.clientHeight;
+}
+function center(i) { const vp = $('#vp'); vp.scrollTop = i * ROW - vp.clientHeight / 2 + ROW / 2; }
+function select(i, how) {
+  const c = S.commits[i];
+  if (!c) return;
+  if (S.sel !== c.h && isConflictOpen()) closeConflict(); // keep the editor while WIP stays selected
+  S.sel = c.h;
+  closeDiff();
+  if (how === 'center') center(i); else if (how) ensure(i);
+  render();
+  clearTimeout(S.selT);
+  S.selT = setTimeout(() => showDetail(c.h), 60);
+}
+async function jump(h) {
+  let i = S.idx.get(h), n = 0;
+  while (i == null && S.hasMore && n++ < 30) { await loadMore(true); i = S.idx.get(h); }
+  if (i == null) return toast('Commit not in graph');
+  select(i, 'center');
+}
+
+// ------------------------------------------------------------------ detail panel
+
+// area: 'unstaged' / 'staged' adds a stage / unstage button to the row (working tree only)
+function fileLi(f, i, area) {
+  const sl = f.path.lastIndexOf('/'), dir = sl >= 0 ? f.path.slice(0, sl + 1) : '', base = f.path.slice(sl + 1);
+  const ns = f.bin ? '<span class="mut">bin</span>'
+    : f.untracked ? '<span class="chip">new</span>'
+      : f.st === 'U' ? '<span class="chip">conflict</span>'
+        : `<span class="add">+${f.add ?? 0}</span><span class="del">−${f.del ?? 0}</span>`;
+  const sides = S.detail && S.detail.sides;
+  const pick = area === 'unstaged' && f.st === 'U' && sides
+    ? ['ours', 'theirs'].map(s => `<button class="fa wide" data-side="${s}" data-ci="${i}" title="Resolve with ${esc(sides[s].name)}'s whole file">${esc(sides[s].short)}</button>`).join('') : '';
+  const btn = pick + (area === 'unstaged' ? `<button class="fa" data-stage="${i}" title="${f.st === 'U' ? 'Mark resolved (stage as it is now)' : 'Stage file'}">+</button>`
+    : area === 'staged' ? `<button class="fa" data-unstage="${i}" title="Unstage file">−</button>` : '');
+  return `<li data-f="${i}" title="${esc(f.old ? f.old + ' → ' + f.path : f.path)}"><span class="st st-${f.st}">${f.st}</span><span class="fp"><bdi><span class="dir">${esc(dir)}</span>${esc(base)}</bdi></span><span class="ns">${ns}</span>${btn}</li>`;
+}
+function filesBlock(files, note) {
+  const A = files.reduce((s, f) => s + (f.add || 0), 0), D = files.reduce((s, f) => s + (f.del || 0), 0);
+  return `<div class="fhead"><span>${files.length} file${files.length == 1 ? '' : 's'} changed</span><span><span class="add">+${A}</span> <span class="del">−${D}</span></span></div>`
+    + (note ? `<div class="note">${note}</div>` : '')
+    + `<ul class="files">${files.map((f, i) => fileLi(f, i)).join('')}</ul>`;
+}
+function commitHtml(d) {
+  const nl = d.body.indexOf('\n'), subj = nl < 0 ? d.body : d.body.slice(0, nl), body = nl < 0 ? '' : d.body.slice(nl + 1).trim();
+  const r = S.rows[S.idx.get(d.h)], ci = r ? r.c : 0;
+  const committer = (d.cn !== d.an || d.ce !== d.ae) ? `<div class="mut">committed by ${esc(d.cn)} · ${rel(d.ct)}</div>` : '';
+  const parents = d.p.map(p => `<a href="#" data-h="${p}"><code>${p.slice(0, 7)}</code></a>`).join(' ') || '<span class="mut">none (root commit)</span>';
+  return `<div class="dsec"><div class="dsubj">${esc(subj)}</div>${body ? `<pre class="dbody">${esc(body)}</pre>` : ''}<div class="drefs">${refsHtml(d.refs, ci, 20)}</div></div>`
+    + `<div class="dsec"><div class="who">${avatar(d.an, d.ae, 1)}<div><div><b>${esc(d.an)}</b> <span class="mut">&lt;${esc(d.ae)}&gt;</span></div><div class="mut" title="${absd(d.at)}">${absd(d.at)} · ${rel(d.at)}</div>${committer}</div></div>`
+    + `<div class="kv"><span class="mut">commit</span><code>${d.h}</code><button class="btn sm" data-copy="${d.h}">copy</button></div>`
+    + `<div class="kv"><span class="mut">${d.p.length > 1 ? 'parents' : 'parent'}</span>${parents}</div></div>`
+    + filesBlock(d.files, d.p.length > 1 ? 'Merge commit: changes shown against first parent' : '');
+}
+// Working tree: unstaged + staged lists (like `git status`) and the commit box.
+function wipHtml(d) {
+  const ro = d.readOnly;
+  const sec = (title, files, area, allLabel) =>
+    `<div class="fhead"><span>${title} <span class="mut">${files.length}</span></span>`
+    + (!ro && files.length ? `<button class="btn sm" data-all="${area}">${allLabel}</button>` : '') + '</div>'
+    + (files.length ? `<ul class="files">${files.map(f => fileLi(f, d.files.indexOf(f), ro ? '' : area)).join('')}</ul>`
+      : `<div class="note">${area === 'staged' ? 'Nothing staged yet' : 'No unstaged changes'}</div>`);
+  return `<div class="dsec"><div class="dsubj">Uncommitted changes</div><div class="mut">on ${esc(d.branch || 'detached HEAD')}${d.head ? ' · HEAD ' + d.head.slice(0, 7) : ''}</div></div>`
+    + opBar(d)
+    + sec('Unstaged', d.unstaged, 'unstaged', 'Stage all')
+    + sec('Staged', d.staged, 'staged', 'Unstage all')
+    + (ro || d.op === 'rebase' ? '' : commitBox(d)); // a rebase finishes with Continue, not Commit
+}
+// Merge / rebase / cherry-pick in progress: what's happening, conflicts left, how to finish.
+function opBar(d) {
+  if (!d.op) return '';
+  const n = d.conflicts.length;
+  const finish = d.op === 'rebase' ? 'then Continue rebase' : 'then Commit to finish';
+  return `<div class="opbar"><div class="optitle">${esc(d.opTitle || d.op)}</div>`
+    + `<div>${n ? `<span class="del">${n} file${n == 1 ? '' : 's'} with conflicts</span>` : '<span class="add">No conflicts left</span>'}</div>`
+    + `<div class="mut">${n ? `Click a conflicted file to resolve it here (or keep one side with ${esc(d.sides.ours.short)} / ${esc(d.sides.theirs.short)}), ${finish}.` : `Stage any remaining changes, ${finish}.`}</div>`
+    + (d.readOnly ? '' : `<div class="opbtns">${d.op === 'rebase' ? `<button class="btn sm primary" data-op="continue"${n ? ' disabled' : ''}>Continue rebase</button>` : ''}`
+      + `<button class="btn sm" data-op="abort">Abort ${d.op}</button></div>`)
+    + '</div>';
+}
+function commitBox(d) {
+  const dr = S.draft;
+  return `<div class="cbox">`
+    + `<div class="crow"><input id="csum" placeholder="Summary (required)" value="${esc(dr.summary)}" autocomplete="off" spellcheck="true"><span id="ccount" class="mut"></span></div>`
+    + `<textarea id="cdesc" placeholder="Description" rows="4" spellcheck="true">${esc(dr.desc)}</textarea>`
+    + `<div class="chks"><label class="chk"><input type="checkbox" id="camend"${dr.amend && !d.op ? ' checked' : ''}${d.head && !d.op ? '' : ' disabled'}> Amend previous commit</label>`
+    + `<label class="chk" title="git commit --no-verify: don't run pre-commit / commit-msg hooks. Remembered for this repository."><input type="checkbox" id="cskip"${skipHooks() ? ' checked' : ''}> Skip hooks</label></div>`
+    + `<button class="btn primary" id="cgo"></button>`
+    + `<div class="hint mut">Ctrl+Enter to commit</div></div>`;
+}
+// "Skip hooks" is remembered per repository (some repos' hooks only work in a container)
+const skipKey = () => 'gg:skipHooks:' + (S.state ? S.state.path : '');
+function skipHooks() { try { return localStorage.getItem(skipKey()) === '1'; } catch { return false; } }
+function setSkipHooks(on) {
+  try { on ? localStorage.setItem(skipKey(), '1') : localStorage.removeItem(skipKey()); } catch { /* storage unavailable */ }
+  updateCommitBox();
+}
+function updateCommitBox() {
+  const d = S.detail, go = $('#cgo');
+  if (!go || !d || !d.wip) return;
+  const n = d.staged.length, dr = S.draft, len = dr.summary.length;
+  const finishing = d.op === 'merge' || d.op === 'cherry-pick', blocked = d.conflicts && d.conflicts.length;
+  const hooks = skipHooks() ? ' · no hooks' : '';
+  if (finishing) {
+    // finishing a merge may need no staged changes at all (e.g. conflicts resolved as "ours")
+    go.textContent = blocked ? 'Resolve conflicts to commit' : `Commit ${d.op}${hooks}`;
+    go.disabled = !!S.busy || !!blocked || !dr.summary.trim();
+  } else {
+    go.textContent = (dr.amend ? (n ? `Amend last commit with ${n} file${n == 1 ? '' : 's'}` : 'Amend last commit message')
+      : n ? `Commit ${n} file${n == 1 ? '' : 's'}` : 'Stage files to commit') + (n || dr.amend ? hooks : '');
+    go.disabled = !!S.busy || !dr.summary.trim() || (!dr.amend && !n);
+  }
+  const c = $('#ccount');
+  c.textContent = len ? len : '';
+  c.classList.toggle('warn', len > 72); // git convention: keep the summary short
+}
+async function showDetail(h) {
+  const t = ++S.dtok, box = $('#detail');
+  const same = S.detail && (S.detail.h || 'WIP') === h;
+  if (!same) box.innerHTML = '<div class="empty">Loading…</div>';
+  let d;
+  try { d = await api('/api/commit?h=' + encodeURIComponent(h)); }
+  catch (e) { if (t === S.dtok) box.innerHTML = `<div class="empty err">${esc(e.message)}</div>`; return; }
+  if (t !== S.dtok) return;
+  if (d.wip) d.files = [...d.unstaged, ...d.staged]; // one index space for data-f / openDiff
+  if (d.wip && d.opMessage && S.draftFrom !== d.opMessage) {
+    // start the merge commit from git's prepared message ("Merge branch 'x' into y"), once
+    S.draftFrom = d.opMessage;
+    if (!S.draft.summary.trim() && !S.draft.desc.trim()) {
+      const nl = d.opMessage.indexOf('\n');
+      S.draft = { summary: nl < 0 ? d.opMessage : d.opMessage.slice(0, nl), desc: nl < 0 ? '' : d.opMessage.slice(nl + 1).trim(), amend: false };
+    }
+  }
+  if (d.wip && d.op) S.draft.amend = false;
+  S.detail = d;
+  // re-rendering must not steal the cursor from the commit message being typed
+  const a = document.activeElement, keep = a && (a.id === 'csum' || a.id === 'cdesc') ? [a.id, a.selectionStart, a.selectionEnd] : null;
+  const scroll = same ? box.scrollTop : 0;
+  box.innerHTML = d.wip ? wipHtml(d) : commitHtml(d);
+  box.scrollTop = scroll;
+  if (keep) { const el = $('#' + keep[0]); el.focus(); el.setSelectionRange(keep[1], keep[2]); }
+  updateCommitBox();
+}
+
+// ------------------------------------------------------------------ write actions
+
+async function runAction(name, label, fn) {
+  if (S.busy) return;
+  S.busy = name;
+  renderActions();
+  const opBefore = S.state && S.state.op;
+  try {
+    const r = await fn();
+    if (r && r.output !== undefined) toast(`${label}: ${lastLine(r.output) || 'done'}`);
+  } catch (e) {
+    showModal(`${label} failed`, e.message);
+  } finally {
+    S.busy = null;
+    renderActions();
+    await load();
+    // a merge/rebase just stopped (e.g. on conflicts, also from Pull): open the working tree
+    if (S.state && S.state.op && S.state.op !== opBefore && S.idx.has('WIP')) select(S.idx.get('WIP'), 'center');
+    // after a commit that cleaned the tree, show the new commit
+    if (S.afterCommit) {
+      const i = S.idx.get(S.afterCommit);
+      S.afterCommit = null;
+      if (!S.sel && i != null) select(i, 'center');
+    }
+  }
+}
+const doFetch = () => runAction('fetch', 'Fetch', () => post('/api/fetch'));
+const doPull = () => runAction('pull', 'Pull', () => post('/api/pull', { mode: S.pullMode }));
+const doPush = () => runAction('push', 'Push', async () => {
+  const r = await post('/api/push');
+  if (!r.needsUpstream) return r;
+  if (!await confirmModal(`Publish ${r.branch}?`, `Branch "${r.branch}" has no upstream yet.\n\nPush it to ${r.remote} and track ${r.remote}/${r.branch}?`, 'Push')) return null;
+  return post('/api/push', { setUpstream: true });
+});
+function doCommit() {
+  const dr = S.draft, d = S.detail;
+  const finishing = d && (d.op === 'merge' || d.op === 'cherry-pick');
+  if (!d || !d.wip || !dr.summary.trim() || (!dr.amend && !d.staged.length && !finishing)) return;
+  if (finishing && d.conflicts.length) return;
+  const message = dr.summary.trim() + (dr.desc.trim() ? '\n\n' + dr.desc.trim() : '');
+  return runAction('commit', dr.amend ? 'Amend' : 'Commit', async () => {
+    const r = await post('/api/commit', { message, amend: dr.amend, noVerify: skipHooks() });
+    S.draft = { summary: '', desc: '', amend: false };
+    S.afterCommit = r.head;
+    return r;
+  });
+}
+// stage/unstage: quick, so no toast; errors still get the dialog
+const doStage = (body, un) => runAction('stage', un ? 'Unstage' : 'Stage', async () => {
+  await post(un ? '/api/unstage' : '/api/stage', body);
+});
+function setAmend(on) {
+  const dr = S.draft, last = (S.detail && S.detail.lastMessage) || '';
+  const nl = last.indexOf('\n'), sum = nl < 0 ? last : last.slice(0, nl), desc = nl < 0 ? '' : last.slice(nl + 1).trim();
+  if (on && !dr.summary.trim() && !dr.desc.trim()) { dr.summary = sum; dr.desc = desc; } // start from the old message
+  else if (!on && dr.summary === sum && dr.desc === desc) { dr.summary = ''; dr.desc = ''; }
+  dr.amend = on;
+  $('#csum').value = dr.summary;
+  $('#cdesc').value = dr.desc;
+  updateCommitBox();
+}
+
+// ------------------------------------------------------------------ branches: checkout / fast-forward
+
+const doCheckout = body => runAction('checkout', 'Checkout', () => post('/api/checkout', body));
+const doFF = name => runAction('ff', 'Fast-forward', async () => {
+  const r = await post('/api/ff', { branch: name });
+  return { output: lastLine(r.output) || `${name} is up to date` };
+});
+const copyText = t => navigator.clipboard.writeText(t).then(() => toast('Copied'), () => toast('Copy failed'));
+const findRef = (kind, name) => S.refs.find(r => r.type === kind && r.name === name);
+
+// Merge another branch into the current one. Conflicts leave the merge in progress: the WIP panel
+// then shows the conflicted files and Abort; staging them and committing finishes the merge.
+// Failsafe first (the server enforces the same checks): say what blocks the merge, or show
+// what will come in and ask before merging.
+async function doMerge(kind, name, mode) {
+  if (S.busy) return;
+  let c;
+  try { c = await api('/api/merge-check?' + new URLSearchParams({ kind, name })); }
+  catch (e) { return showModal('Merge failed', e.message); }
+  if (c.blockers.length) return showModal(`Can't merge ${name} into ${c.current || 'HEAD'} yet`, c.blockers.join('\n\n'));
+  if (c.upToDate) return toast(`${c.current} already contains everything in ${name}`);
+  const more = c.incoming - c.subjects.length;
+  const text = `${c.incoming} commit${c.incoming == 1 ? '' : 's'} will come into ${c.current}:\n`
+    + c.subjects.map(s => '  • ' + s).join('\n') + (more > 0 ? `\n  … and ${more} more` : '')
+    + '\n\n' + (c.fastForward ? `${c.current} just moves forward to ${name} (fast-forward, no merge commit).`
+      : `This creates a merge commit on ${c.current}. If both changed the same lines you'll resolve conflicts, or Abort.`)
+    + (skipHooks() ? '\nHooks are skipped (Skip hooks is on for this repository).' : '');
+  if (!await confirmModal(`Merge ${name} into ${c.current}?`, text, 'Merge')) return;
+  return runAction('merge', 'Merge', async () => {
+    const r = await post('/api/merge', { kind, name, mode, noVerify: skipHooks() });
+    if (!r.conflicts) return r;
+    showModal('Merge stopped on conflicts', conflictText(r, 'Commit to finish the merge'));
+    return null;
+  });
+}
+const conflictText = (r, finish) => `${r.conflicts.length} file${r.conflicts.length == 1 ? '' : 's'} with conflicts:\n  `
+  + r.conflicts.join('\n  ')
+  + `\n\nResolve them in your editor, stage them (+ in the panel), then ${finish}. Or use Abort.\n\ngit said:\n${r.output}`;
+const doAbort = async op => {
+  if (!await confirmModal(`Abort the ${op}?`, `Conflict resolutions made so far are thrown away and the branch goes back to how it was before the ${op} started.`, `Abort ${op}`)) return;
+  runAction('abort', `Abort ${op}`, () => post('/api/abort'));
+};
+const doContinue = () => runAction('continue', 'Continue rebase', async () => {
+  const r = await post('/api/continue');
+  if (!r.conflicts) return r;
+  showModal('Rebase stopped on conflicts again', conflictText(r, 'Continue rebase'));
+  return null;
+});
+
+// Delete a local branch: confirm, try the safe delete, and only if git says the branch has
+// unmerged work ask again (with how many commits and how to restore) before forcing it.
+async function doDeleteBranch(r) {
+  const keep = r.upstream && !r.gone ? `\n\nIts remote copy ${r.upstream} is not touched.` : '';
+  if (!await confirmModal(`Delete branch ${r.short}?`, `This deletes the local branch "${r.name}".${keep}`, 'Delete', true)) return;
+  runAction('delete', 'Delete branch', async () => {
+    let res = await post('/api/delete-branch', { branch: r.name });
+    if (!res.needsForce) return res;
+    const restore = `\n\nIf you need it back later:\n  git branch ${r.name} ${res.tip.slice(0, 12)}`;
+    const why = res.unique
+      ? `${res.unique} commit${res.unique == 1 ? ' exists' : 's exist'} only on "${r.name}" (not on any other branch, remote or tag). Deleting the branch makes ${res.unique == 1 ? 'it' : 'them'} hard to find.`
+      : `git says "${r.name}" isn't merged into ${S.state.branch || 'the current branch'} or its upstream, although its commits also exist on other branches.`;
+    if (!await confirmModal(`${r.short} has unmerged work`, why + restore + '\n\nDelete anyway?', 'Delete anyway', true)) return null;
+    return post('/api/delete-branch', { branch: r.name, force: true });
+  });
+}
+
+/** "Merge X into <current>" entries, or none when X is the current branch / no branch is checked out. */
+function mergeItems(kind, name, label) {
+  const cur = S.refs.find(x => x.type === 'branch' && x.current), op = S.state && S.state.op;
+  if (!cur || (kind === 'branch' && name === cur.name)) return [];
+  const why = op ? ` (${op} in progress)` : '';
+  return [
+    { sep: true },
+    { label: `Merge ${label} into ${cur.short}${why}`, disabled: !!op, action: () => doMerge(kind, name, 'default') },
+  ];
+}
+
+/** Menu entries for a sidebar ref. The first enabled entry is the double-click action. */
+function refActions(r) {
+  if (r.type === 'branch') {
+    const behind = r.behind ? ` (${r.behind} behind)` : '';
+    return [
+      { label: r.current ? `${r.short} is checked out` : `Check out ${r.short}`, disabled: r.current, action: () => doCheckout({ branch: r.name }) },
+      r.current
+        ? { label: 'Pull' + behind, disabled: !r.upstream || r.gone, action: doPull }
+        : { label: r.upstream && !r.gone ? `Fast-forward from ${r.upstream}${behind}` : 'Fast-forward (no upstream)', disabled: !r.upstream || r.gone, action: () => doFF(r.name) },
+      ...mergeItems('branch', r.name, r.short),
+      { sep: true },
+      { label: 'Copy branch name', action: () => copyText(r.name) },
+      { label: r.current ? 'Delete (switch to another branch first)' : `Delete ${r.short}…`, disabled: r.current, danger: true, action: () => doDeleteBranch(r) },
+    ];
+  }
+  if (r.type === 'remote') {
+    const local = S.refs.find(x => x.type === 'branch' && x.name === r.short);
+    return [
+      local
+        ? { label: local.current ? `${r.short} is checked out` : `Check out ${r.short}`, disabled: local.current, action: () => doCheckout({ branch: local.name }) }
+        : { label: `Check out as local branch ${r.short}`, action: () => doCheckout({ remote: r.name }) },
+      ...mergeItems('remote', r.name, r.name),
+      { sep: true },
+      { label: 'Copy branch name', action: () => copyText(r.name) },
+    ];
+  }
+  return [{ label: 'Copy tag name', action: () => copyText(r.name) }];
+}
+
+function showMenu(x, y, items) {
+  const m = $('#ctx');
+  m.innerHTML = items.map((it, i) => it.sep ? '<div class="msep"></div>'
+    : `<button role="menuitem" data-i="${i}"${it.disabled || S.busy ? ' disabled' : ''} class="${it.on ? 'on' : ''}${it.danger ? ' danger' : ''}">${esc(it.label)}</button>`).join('');
+  m.onclick = e => {
+    const b = e.target.closest('button[data-i]');
+    if (!b || b.disabled) return;
+    hideMenu();
+    items[+b.dataset.i].action();
+  };
+  m.hidden = false;
+  const w = m.offsetWidth, h = m.offsetHeight; // keep it on screen
+  m.style.left = Math.max(4, Math.min(x, innerWidth - w - 4)) + 'px';
+  m.style.top = Math.max(4, Math.min(y, innerHeight - h - 4)) + 'px';
+}
+const hideMenu = () => { $('#ctx').hidden = true; };
+
+function branchMenu() {
+  const b = $('#branch').getBoundingClientRect();
+  const locals = S.refs.filter(r => r.type === 'branch').sort((a, c) => (c.current ? 1 : 0) - (a.current ? 1 : 0));
+  const items = locals.map(r => ({ label: r.short, on: r.current, disabled: r.current, action: () => doCheckout({ branch: r.name }) }));
+  if (!items.length) items.push({ label: 'No local branches', disabled: true });
+  items.push({ sep: true }, { label: 'Remote branches are in the sidebar (double-click to check out)', disabled: true });
+  showMenu(b.left, b.bottom + 4, items);
+}
+
+function renderActions() {
+  const st = S.state, box = $('#actions');
+  box.hidden = !st || st.readOnly;
+  if (box.hidden) return;
+  const cur = S.refs.find(r => r.type === 'branch' && r.current);
+  $('#branch').disabled = !!S.busy || !!st.readOnly;
+  const busy = S.busy, label = { fetch: 'Fetching…', pull: 'Pulling…', push: 'Pushing…' };
+  for (const id of ['fetch', 'pull', 'push']) {
+    const b = $('#' + id);
+    b.disabled = !!busy;
+    b.querySelector('span').textContent = busy === id ? label[id] : id[0].toUpperCase() + id.slice(1);
+  }
+  $('#pullMode').disabled = !!busy;
+  $('#pullN').textContent = cur && cur.behind ? '↓' + cur.behind : '';
+  $('#pushN').textContent = cur && cur.ahead ? '↑' + cur.ahead : '';
+  const modes = { ff: 'fast-forward only', merge: 'merge', rebase: 'rebase' };
+  $('#pull').title = cur && cur.gone ? `${cur.upstream} was deleted on the remote: nothing to pull`
+    : cur && !cur.upstream ? `${cur.short} has no upstream: nothing to pull`
+      : `Pull (${modes[S.pullMode]})` + (cur && cur.behind ? ` · ${cur.behind} commit${cur.behind == 1 ? '' : 's'} behind` : '');
+  $('#pullN').textContent = cur && cur.gone ? '!' : $('#pullN').textContent;
+  $('#pullN').classList.toggle('warn', !!(cur && cur.gone));
+  $('#push').title = !cur ? 'Push' : !cur.upstream || cur.gone ? `Push and publish ${cur.short}`
+    : `Push to ${cur.upstream}` + (cur.ahead ? ` · ${cur.ahead} commit${cur.ahead == 1 ? '' : 's'} ahead` : '');
+  document.querySelectorAll('#pullMenu button').forEach(b => b.classList.toggle('on', b.dataset.mode === S.pullMode));
+  updateCommitBox();
+  if (isConflictOpen()) updateConflictBar();
+}
+
+// ------------------------------------------------------------------ diff overlay
+
+function diffHtml(t) {
+  if (!t || !t.trim()) return '<div class="empty">No textual changes</div>';
+  const L = t.split('\n');
+  if (L[L.length - 1] === '') L.pop();
+  if (L.length > 60000) L.length = 60000;
+  let o = 0, n = 0, inH = false;
+  const out = [];
+  const meta = l => out.push(`<tr class="mt"><td class="ln"></td><td class="ln"></td><td>${esc(l)}</td></tr>`);
+  for (const l of L) {
+    if (l.startsWith('diff ')) { inH = false; continue; }
+    if (l.startsWith('@@')) {
+      inH = true;
+      const m = /^@@ -(\d+)(?:,\d+)? \+(\d+)/.exec(l);
+      if (m) { o = +m[1]; n = +m[2]; }
+      out.push(`<tr class="hk"><td class="ln"></td><td class="ln"></td><td>${esc(l)}</td></tr>`);
+      continue;
+    }
+    if (!inH) {
+      if (/^(Binary files|new file mode|deleted file mode|old mode|new mode|similarity index|rename from|rename to|copy from|copy to)/.test(l)) meta(l);
+      continue;
+    }
+    const ch = l[0], s = esc(l.slice(1));
+    if (ch === '+') out.push(`<tr class="ad"><td class="ln"></td><td class="ln">${n++}</td><td><span class="sg">+</span>${s}</td></tr>`);
+    else if (ch === '-') out.push(`<tr class="dl"><td class="ln">${o++}</td><td class="ln"></td><td><span class="sg">-</span>${s}</td></tr>`);
+    else if (ch === '\\') meta(l);
+    else out.push(`<tr><td class="ln">${o++}</td><td class="ln">${n++}</td><td><span class="sg"> </span>${s}</td></tr>`);
+  }
+  return `<table class="dt">${out.join('')}</table>`;
+}
+async function openDiff(fi) {
+  const d = S.detail, f = d && d.files[fi];
+  if (!f) return;
+  if (d.wip && f.st === 'U' && !d.readOnly) return openConflict(f.path); // conflicts open the editor
+  document.querySelectorAll('.files li').forEach(li => li.classList.toggle('on', +li.dataset.f === fi));
+  $('#diff').hidden = false;
+  const where = !d.wip ? d.h.slice(0, 7) : f.area === 'staged' ? 'staged' : 'working tree';
+  $('#dtitle').innerHTML = `<span class="st st-${f.st}">${f.st}</span> ${esc(f.old ? f.old + ' → ' + f.path : f.path)} <span class="mut mono" style="font-weight:400">${where}</span>`;
+  const body = $('#dbody');
+  body.innerHTML = '<div class="empty">Loading…</div>';
+  body.scrollTop = 0;
+  const t = ++S.ftok, q = new URLSearchParams({ h: d.wip ? 'WIP' : d.h, path: f.path });
+  if (f.old) q.set('old', f.old);
+  if (d.wip && f.area) q.set('area', f.area);
+  try {
+    const r = await api('/api/diff?' + q);
+    if (t !== S.ftok) return;
+    body.innerHTML = diffHtml(r.diff) + (r.truncated ? '<div class="empty">Diff truncated (too large)</div>' : '');
+  } catch (e) { if (t === S.ftok) body.innerHTML = `<div class="empty err">${esc(e.message)}</div>`; }
+}
+// ------------------------------------------------------------------ conflict editor
+
+// CE: the file open in the editor. results[k] = chosen/edited lines for the k-th conflict (null = open).
+const CE = { path: null, data: null, parsed: null, results: [], manual: false };
+const isConflictOpen = () => !$('#cedit').hidden;
+
+async function doResolveSide(path, side) {
+  const s = (CE.path === path && CE.data ? CE.data.sides : S.detail && S.detail.sides);
+  if (!s) return;
+  const keep = s[side], drop = s[side === 'ours' ? 'theirs' : 'ours'];
+  const stages = CE.path === path && CE.data ? CE.data.stages : null;
+  const deletes = stages && !stages.includes(side === 'ours' ? 2 : 3);
+  if (!await confirmModal(`Use ${keep.name}'s version?`,
+    `"${path}" becomes exactly the version from ${keep.name} (${keep.short})`
+    + (deletes ? ', which deleted it: the file will be removed' : '')
+    + `.\nThe changes from ${drop.name} in this file are dropped.\n\nThe file is then marked resolved (staged).`, `Use ${keep.short}`)) return;
+  runAction('resolve', 'Resolve', async () => {
+    const r = await post('/api/resolve', { path, side });
+    if (CE.path === path) closeConflict();
+    return { output: `${path} resolved with ${keep.name}'s version` + (r.output ? '' : '') };
+  });
+}
+
+async function openConflict(path) {
+  closeDiff();
+  const t = ++S.ftok;
+  Object.assign(CE, { path, data: null, parsed: null, results: [], manual: false });
+  $('#cedit').hidden = false;
+  $('#ctitle').innerHTML = `<span class="st st-U">U</span> ${esc(path)}`;
+  $('#cbody').innerHTML = '<div class="empty">Loading…</div>';
+  updateConflictBar();
+  let d;
+  try { d = await api('/api/conflict?' + new URLSearchParams({ path })); }
+  catch (e) { if (t === S.ftok) $('#cbody').innerHTML = `<div class="empty err">${esc(e.message)}</div>`; return; }
+  if (t !== S.ftok) return;
+  CE.data = d;
+  CE.parsed = d.text != null ? parseConflicts(d.text) : null;
+  CE.manual = !!CE.parsed && (!CE.parsed.ok || !CE.parsed.conflicts); // no usable markers: edit by hand
+  renderConflict();
+}
+function closeConflict() {
+  $('#cedit').hidden = true;
+  CE.path = null;
+  S.ftok++;
+}
+
+const linesHtml = lines => lines.length ? esc(lines.join('\n')) : '<span class="mut">(nothing)</span>';
+function textSegHtml(lines) {
+  if (lines.length <= 8) return `<pre class="ctext">${esc(lines.join('\n'))}</pre>`;
+  return `<pre class="ctext">${esc(lines.slice(0, 3).join('\n'))}</pre>`
+    + `<details class="cfold"><summary>⋯ ${lines.length - 6} unchanged lines</summary><pre class="ctext">${esc(lines.slice(3, -3).join('\n'))}</pre></details>`
+    + `<pre class="ctext">${esc(lines.slice(-3).join('\n'))}</pre>`;
+}
+function blockHtml(b, k, s) {
+  const res = CE.results[k];
+  const side = (key, lines) => `<div class="cside ${key}"><div class="clabel">${esc(s[key].name)} <span class="mut">(${esc(s[key].short)})</span></div><pre>${linesHtml(lines)}</pre></div>`;
+  return `<div class="cblock${res ? ' done' : ''}" data-k="${k}">`
+    + `<div class="chead"><b>Conflict ${k + 1} of ${CE.parsed.conflicts}</b>${res ? '<span class="add">resolved</span>' : ''}<span class="cbtns">`
+    + `<button class="btn sm" data-pick="ours">Take ${esc(s.ours.short)}</button>`
+    + `<button class="btn sm" data-pick="theirs">Take ${esc(s.theirs.short)}</button>`
+    + `<button class="btn sm" data-pick="both">Take both</button></span></div>`
+    + `<div class="csides">${side('ours', b.ours)}${side('theirs', b.theirs)}</div>`
+    + (res ? `<div class="cresult"><div class="clabel">Result <span class="mut">(you can edit it)</span><button class="btn sm" data-undo>Undo</button></div>`
+      + `<textarea data-k="${k}" spellcheck="false" rows="${Math.min(Math.max(res.length, 2), 24)}">${esc(res.join('\n'))}</textarea></div>` : '')
+    + '</div>';
+}
+function renderConflict() {
+  const d = CE.data, p = CE.parsed, body = $('#cbody'), scroll = body.scrollTop;
+  let html;
+  if (!p) {
+    const why = d.missing ? 'This file was deleted on one side' : d.binary ? 'This is a binary (or non-UTF-8) file' : 'This file is too large to edit here';
+    html = `<div class="cnote">${why}. Keep one whole version with the buttons above.</div>`;
+  } else if (CE.manual) {
+    html = `<div class="cnote">${p.ok ? 'No conflict markers left in this file. Check it, edit if needed, then save to mark it resolved.'
+      : "The conflict markers in this file couldn't be read automatically. Edit it by hand (remove every <<<<<<< ======= >>>>>>> line), then save."}</div>`
+      + `<textarea id="cmanual" class="cmanual" spellcheck="false">${esc(d.text)}</textarea>`;
+  } else {
+    let k = 0;
+    html = p.segs.map(seg => seg.type === 'text' ? textSegHtml(seg.lines) : blockHtml(seg, k++, d.sides)).join('');
+  }
+  body.innerHTML = html;
+  body.scrollTop = scroll;
+  updateConflictBar();
+}
+function updateConflictBar() {
+  const d = CE.data, p = CE.parsed;
+  const s = d && d.sides, busy = !!S.busy || !d;
+  for (const [id, key] of [['#cours', 'ours'], ['#ctheirs', 'theirs']]) {
+    const b = $(id);
+    b.textContent = s ? `Use ${s[key].short} for whole file` : '…';
+    b.title = s ? `Keep ${s[key].name}'s version of the whole file` : '';
+    b.disabled = busy;
+  }
+  const structured = p && p.ok && !CE.manual;
+  const left = structured ? p.conflicts - CE.results.filter(Boolean).length : 0;
+  $('#cleft').textContent = structured ? (left ? `${left} of ${p.conflicts} left` : 'All resolved') : '';
+  $('#csave').hidden = !p;
+  $('#csave').disabled = busy || (structured && left > 0);
+}
+function saveConflict() {
+  const p = CE.parsed, path = CE.path;
+  if (!p || !path) return;
+  const content = CE.manual ? $('#cmanual').value.replace(/\r?\n/g, p.eol) : buildResult(p, CE.results);
+  if (content == null) return;
+  return runAction('resolve', 'Resolve', async () => {
+    await post('/api/resolve-content', { path, content });
+    if (CE.path === path) closeConflict();
+    return { output: `${path} marked resolved` };
+  });
+}
+
+function closeDiff() {
+  $('#diff').hidden = true;
+  S.ftok++;
+  document.querySelectorAll('.files li.on').forEach(li => li.classList.remove('on'));
+}
+
+// ------------------------------------------------------------------ sidebar + header
+
+function renderSidebar() {
+  if (drag) { S.sidebarPending = true; return; } // re-rendering would cancel the drag in progress
+  const q = S.sbq.toLowerCase(), ok = r => !q || r.name.toLowerCase().includes(q);
+  const item = r => `<div class="sb-item${r.current ? ' cur' : ''}${S.idx.has(r.target) ? '' : ' off'}" data-t="${r.target}" data-kind="${r.type}" data-name="${esc(r.name)}"${r.type === 'tag' ? '' : ' draggable="true"'} title="${esc(r.name)}${r.upstream ? ' → ' + esc(r.upstream) : ''}${r.type === 'tag' ? '' : '\nDouble-click to check out, drag onto a branch to merge, right-click for more'}"><span class="nm">${esc(r.short)}</span><span class="ab">${r.gone ? 'gone' : (r.ahead ? '↑' + r.ahead : '') + (r.behind ? ' ↓' + r.behind : '')}</span></div>`;
+  const sec = (key, title, list, inner) => `<details data-k="${key}"${S.closed.has(key) ? '' : ' open'}><summary>${title}<span class="cnt">${list.length}</span></summary>${inner}</details>`;
+  const loc = S.refs.filter(r => r.type === 'branch' && ok(r));
+  const rem = S.refs.filter(r => r.type === 'remote' && ok(r));
+  const tags = S.refs.filter(r => r.type === 'tag' && ok(r)).reverse();
+  const byRem = {};
+  for (const r of rem) (byRem[r.remote] = byRem[r.remote] || []).push(r);
+  const side = $('#side'), scroll = side.scrollTop, focused = document.activeElement && document.activeElement.id === 'sbq';
+  side.innerHTML = `<div class="sf"><input id="sbq" placeholder="Filter refs" value="${esc(S.sbq)}" autocomplete="off" spellcheck="false"></div>`
+    + sec('local', 'Local', loc, loc.map(item).join(''))
+    + sec('remote', 'Remote', rem, Object.keys(byRem).map(k => `<div class="sb-sub">${esc(k)}</div>` + byRem[k].map(item).join('')).join(''))
+    + sec('tags', 'Tags', tags, tags.map(item).join(''));
+  side.scrollTop = scroll;
+  if (focused) { const i = $('#sbq'); i.focus(); i.setSelectionRange(i.value.length, i.value.length); }
+}
+function renderHeader() {
+  const st = S.state;
+  $('#repo').textContent = st.repo;
+  $('#repo').title = st.path;
+  $('#branch').textContent = (st.branch || (st.head ? 'detached @ ' + st.head.slice(0, 7) : 'no commits')) + (st.op ? ` · ${st.op}` : '');
+  $('#branch').classList.toggle('op', !!st.op);
+  document.title = st.repo + ' · git-graph';
+}
+
+// ------------------------------------------------------------------ search
+
+function doSearch(quiet) {
+  const q = $('#q').value.trim().toLowerCase();
+  S.matches = [];
+  if (q) S.commits.forEach((c, i) => {
+    if (!c.wip && (c.s.toLowerCase().includes(q) || c.an.toLowerCase().includes(q) || c.h.startsWith(q) || c.refs.some(r => r.name.toLowerCase().includes(q)))) S.matches.push(i);
+  });
+  S.mset = new Set(S.matches);
+  S.mi = -1;
+  $('#qn').textContent = q ? (S.matches.length ? S.matches.length + ' found' : 'none') : '';
+  if (!quiet) render();
+}
+function nextMatch(dir) {
+  if (!S.matches.length) return;
+  S.mi = (S.mi + dir + S.matches.length) % S.matches.length;
+  $('#qn').textContent = `${S.mi + 1}/${S.matches.length}`;
+  select(S.matches[S.mi], 'center');
+}
+
+// ------------------------------------------------------------------ loading
+
+async function load(first) {
+  if (S.loading) return;
+  S.loading = true;
+  try {
+    const vp = $('#vp'), ai = Math.floor(vp.scrollTop / ROW), anchor = S.commits[ai] && S.commits[ai].h, off = vp.scrollTop - ai * ROW;
+    const n = Math.max(PAGE, S.commits.filter(c => !c.wip).length);
+    const [st, refs, log] = await Promise.all([api('/api/state'), api('/api/refs'), api('/api/log?limit=' + n)]);
+    if ((st.api || 1) !== API && !S.warnedApi) {
+      // page files were updated but the server process wasn't: restart it (desktop) or say so
+      S.warnedApi = true;
+      let restarted = false;
+      try { restarted = DESKTOP && window.gitGraph.restartServer && await window.gitGraph.restartServer(); }
+      catch { /* app's main process is older than its preload: only a full app restart helps */ }
+      if (restarted) return;
+      showModal('Restart needed', DESKTOP
+        ? 'git-graph was updated while it was running.\n\nClose this window and open git-graph again (or View → Restart App).'
+        : OUTDATED);
+    }
+    if (S.state && st.path !== S.state.path) { first = true; S.sel = null; S.detail = null; } // server now serves another repo
+    S.state = st; S.fp = st.fp; S.devfp = st.dev; S.refs = refs; S.hasMore = log.hasMore;
+    setOffline(false);
+    try { localStorage.setItem('gg:lastRepo', st.path); } catch { /* storage unavailable */ }
+    let cs = log.commits;
+    if (st.dirty) cs = [{ h: 'WIP', p: st.head ? [st.head] : [], wip: true, s: '', an: '', ae: '', t: Date.now() / 1000, refs: [] }, ...cs];
+    setCommits(cs);
+    renderHeader();
+    renderSidebar();
+    renderActions();
+    if (first) {
+      const hi = S.idx.get(st.dirty ? 'WIP' : st.head);
+      render();
+      if (hi != null) select(hi, 'center');
+    } else {
+      // keep the same commit at the top of the view
+      if (anchor && S.idx.has(anchor)) vp.scrollTop = S.idx.get(anchor) * ROW + off;
+      if (S.sel && !S.idx.has(S.sel)) {
+        S.sel = null; S.detail = null; closeDiff();
+        if (isConflictOpen()) closeConflict();
+        $('#detail').innerHTML = '<div class="empty">Select a commit</div>';
+      } else if (S.sel === 'WIP') showDetail('WIP');
+      render();
+    }
+  } catch (e) {
+    if (e instanceof TypeError) setOffline(true); // fetch itself failed: server not reachable
+    else toast(e.message);
+  } finally { S.loading = false; }
+}
+
+// Shown when the server is down (e.g. the installed app was opened before starting it).
+function setOffline(on) {
+  if (S.offline === on) return;
+  S.offline = on;
+  $('#offline').hidden = !on;
+  if (on && DESKTOP) {
+    // the desktop shell manages the server; this only shows during a --dev restart
+    $('#offtitle').textContent = 'Reconnecting to git-graph server…';
+    $('#offhelp').hidden = true;
+  } else if (on) {
+    let repo = '~/your-repo';
+    try { repo = localStorage.getItem('gg:lastRepo') || repo; } catch { /* storage unavailable */ }
+    const port = location.port && location.port !== '7777' ? ' --port ' + location.port : '';
+    $('#offcmd').textContent = `git-graph ${repo} --no-open${port}`;
+  }
+}
+async function loadMore(force) {
+  if ((S.loading && !force) || !S.hasMore) return;
+  S.loading = true;
+  try {
+    const have = S.commits.filter(c => !c.wip).length;
+    const log = await api(`/api/log?limit=${PAGE}&skip=${have}`);
+    const seen = new Set(S.commits.map(c => c.h));
+    S.hasMore = log.hasMore;
+    setCommits(S.commits.concat(log.commits.filter(c => !seen.has(c.h))));
+    renderSidebar();
+    render();
+  } catch (e) { toast(e.message); } finally { S.loading = false; }
+}
+
+// ------------------------------------------------------------------ events
+
+$('#vp').addEventListener('scroll', schedule);
+addEventListener('resize', schedule);
+$('#rows').addEventListener('click', e => {
+  if (e.target.id === 'more') return loadMore();
+  const r = e.target.closest('.row[data-i]');
+  if (r) select(+r.dataset.i);
+});
+$('#detail').addEventListener('click', e => {
+  const d = S.detail, files = d && d.files;
+  const sd = e.target.closest('[data-side]');
+  if (sd) return doResolveSide(files[+sd.dataset.ci].path, sd.dataset.side);
+  const st = e.target.closest('[data-stage],[data-unstage]');
+  if (st) {
+    const un = 'unstage' in st.dataset, f = files[+(un ? st.dataset.unstage : st.dataset.stage)];
+    return doStage({ paths: f.old ? [f.path, f.old] : [f.path] }, un);
+  }
+  const op = e.target.closest('[data-op]');
+  if (op) return op.dataset.op === 'continue' ? doContinue() : doAbort(d.op);
+  const all = e.target.closest('[data-all]');
+  if (all) return doStage({ all: true }, all.dataset.all === 'staged');
+  if (e.target.closest('#cgo')) return doCommit();
+  const li = e.target.closest('li[data-f]');
+  if (li) return openDiff(+li.dataset.f);
+  const a = e.target.closest('[data-h]');
+  if (a) { e.preventDefault(); return jump(a.dataset.h); }
+  const cp = e.target.closest('[data-copy]');
+  if (cp) navigator.clipboard.writeText(cp.dataset.copy).then(() => toast('Copied'), () => toast('Copy failed'));
+});
+$('#detail').addEventListener('input', e => {
+  if (e.target.id === 'csum') S.draft.summary = e.target.value;
+  else if (e.target.id === 'cdesc') S.draft.desc = e.target.value;
+  else return;
+  updateCommitBox();
+});
+$('#detail').addEventListener('change', e => {
+  if (e.target.id === 'camend') setAmend(e.target.checked);
+  else if (e.target.id === 'cskip') setSkipHooks(e.target.checked);
+});
+$('#fetch').addEventListener('click', doFetch);
+$('#pull').addEventListener('click', doPull);
+$('#push').addEventListener('click', doPush);
+$('#pullMode').addEventListener('click', e => { e.stopPropagation(); $('#pullMenu').hidden = !$('#pullMenu').hidden; });
+$('#pullMenu').addEventListener('click', e => {
+  const b = e.target.closest('[data-mode]');
+  if (!b) return;
+  S.pullMode = b.dataset.mode;
+  try { localStorage.setItem('gg:pullMode', S.pullMode); } catch { /* storage unavailable */ }
+  $('#pullMenu').hidden = true;
+  renderActions();
+  doPull();
+});
+document.addEventListener('click', e => { if (!e.target.closest('.split')) $('#pullMenu').hidden = true; });
+$('#cbody').addEventListener('click', e => {
+  const blk = e.target.closest('.cblock');
+  if (!blk || !CE.parsed) return;
+  const k = +blk.dataset.k, block = CE.parsed.segs.filter(s => s.type === 'conflict')[k];
+  const pick = e.target.closest('[data-pick]');
+  if (pick) { CE.results[k] = choose(block, pick.dataset.pick); renderConflict(); return; }
+  if (e.target.closest('[data-undo]')) { CE.results[k] = null; renderConflict(); }
+});
+$('#cbody').addEventListener('input', e => {
+  const k = e.target.dataset && e.target.dataset.k;
+  if (k !== undefined && e.target.matches('textarea')) { CE.results[+k] = e.target.value.split('\n'); updateConflictBar(); }
+});
+$('#cours').addEventListener('click', () => CE.path && doResolveSide(CE.path, 'ours'));
+$('#ctheirs').addEventListener('click', () => CE.path && doResolveSide(CE.path, 'theirs'));
+$('#csave').addEventListener('click', saveConflict);
+$('#cclose').addEventListener('click', closeConflict);
+$('#mclose').addEventListener('click', () => closeModal(true));
+$('#mcancel').addEventListener('click', () => closeModal(false));
+$('#modal').addEventListener('click', e => { if (e.target.id === 'modal') closeModal(false); });
+$('#side').addEventListener('click', e => { const it = e.target.closest('.sb-item'); if (it) jump(it.dataset.t); });
+const sideRef = e => { const it = e.target.closest('.sb-item'); return it && findRef(it.dataset.kind, it.dataset.name); };
+$('#side').addEventListener('dblclick', e => {
+  const r = sideRef(e);
+  if (!r || (S.state && S.state.readOnly) || r.type === 'tag') return;
+  const first = refActions(r)[0];
+  if (!first.disabled) first.action();
+});
+$('#side').addEventListener('contextmenu', e => {
+  const r = sideRef(e);
+  if (!r || (S.state && S.state.readOnly)) return;
+  e.preventDefault();
+  showMenu(e.clientX, e.clientY, refActions(r));
+});
+// ------------------------------------------------------------------ drag a branch onto another = merge
+
+let drag = null; // the ref being dragged
+function dropActions(src, dst) {
+  const label = src.type === 'remote' ? src.name : src.short, op = S.state && S.state.op;
+  if (dst.current) return [{ label: `Merge ${label} into ${dst.short}`, disabled: !!op, action: () => doMerge(src.type, src.name, 'default') }];
+  return [{
+    label: `Check out ${dst.short} and merge ${label} into it`, disabled: !!op,
+    action: async () => {
+      await doCheckout({ branch: dst.name });
+      if (S.state.branch === dst.name) doMerge(src.type, src.name, 'default'); // failsafes + confirm still apply
+    },
+  }];
+}
+const dropTarget = e => {
+  if (e.target.closest('#branch')) return S.refs.find(r => r.type === 'branch' && r.current);
+  const it = e.target.closest('.sb-item[data-kind="branch"]');
+  return it && findRef('branch', it.dataset.name);
+};
+const clearDropMarks = () => document.querySelectorAll('.drop').forEach(el => el.classList.remove('drop'));
+function endDrag() {
+  drag = null;
+  clearDropMarks();
+  document.querySelectorAll('.sb-item.dragging').forEach(el => el.classList.remove('dragging'));
+  if (S.sidebarPending) { S.sidebarPending = false; renderSidebar(); }
+}
+$('#side').addEventListener('dragstart', e => {
+  const r = sideRef(e);
+  if (!r || r.type === 'tag' || (S.state && S.state.readOnly) || S.busy) return e.preventDefault();
+  drag = r;
+  hideMenu();
+  e.dataTransfer.effectAllowed = 'move';
+  e.dataTransfer.setData('text/plain', r.name);
+  e.target.closest('.sb-item').classList.add('dragging');
+});
+for (const el of [$('#side'), $('#branch')]) {
+  el.addEventListener('dragover', e => {
+    const t = drag && dropTarget(e);
+    if (!t || (drag.type === 'branch' && t.name === drag.name)) return; // not a target: no drop cursor
+    e.preventDefault();
+    e.dataTransfer.dropEffect = 'move';
+    const box = e.target.closest('#branch') || e.target.closest('.sb-item');
+    if (!box.classList.contains('drop')) { clearDropMarks(); box.classList.add('drop'); }
+  });
+  el.addEventListener('drop', e => {
+    const src = drag, t = src && dropTarget(e);
+    endDrag();
+    if (!t || (src.type === 'branch' && t.name === src.name)) return;
+    e.preventDefault();
+    showMenu(e.clientX, e.clientY, dropActions(src, t));
+  });
+}
+$('#side').addEventListener('dragleave', e => { if (!e.relatedTarget || !$('#side').contains(e.relatedTarget)) clearDropMarks(); });
+document.addEventListener('dragend', endDrag);
+
+$('#branch').addEventListener('click', e => {
+  e.stopPropagation();
+  if (S.state && !S.state.readOnly && !S.busy) $('#ctx').hidden ? branchMenu() : hideMenu();
+});
+document.addEventListener('mousedown', e => { if (!e.target.closest('#ctx') && e.target.id !== 'branch') hideMenu(); });
+addEventListener('blur', hideMenu);
+$('#vp').addEventListener('scroll', hideMenu);
+$('#side').addEventListener('scroll', hideMenu);
+$('#side').addEventListener('toggle', e => {
+  const k = e.target.dataset && e.target.dataset.k;
+  if (k) e.target.open ? S.closed.delete(k) : S.closed.add(k);
+}, true);
+$('#side').addEventListener('input', e => { if (e.target.id === 'sbq') { S.sbq = e.target.value; renderSidebar(); } });
+let qt = 0;
+$('#q').addEventListener('input', () => { clearTimeout(qt); qt = setTimeout(() => doSearch(), 150); });
+$('#refresh').addEventListener('click', () => load());
+$('#dclose').addEventListener('click', closeDiff);
+document.addEventListener('keydown', e => {
+  const inp = e.target.matches && e.target.matches('input,textarea');
+  const msg = e.target.id === 'csum' || e.target.id === 'cdesc';
+  if (!$('#modal').hidden) {
+    // Enter = the focused button (OK/Close by default), Esc = cancel
+    if (e.key === 'Escape') { e.preventDefault(); closeModal(false); }
+    return;
+  }
+  if (msg && e.key === 'Enter' && (e.ctrlKey || e.metaKey)) { e.preventDefault(); doCommit(); return; }
+  if (msg && e.key === 'Enter' && e.target.id === 'csum') { e.preventDefault(); $('#cdesc').focus(); return; }
+  if (e.key === 'Escape') {
+    if (!$('#ctx').hidden) { hideMenu(); return; }
+    if (isConflictOpen()) { if (inp) e.target.blur(); else closeConflict(); return; } // Esc in a text box only leaves it
+    if (!$('#pullMenu').hidden) { $('#pullMenu').hidden = true; return; }
+    if (!$('#diff').hidden) return closeDiff();
+    if (msg) { e.target.blur(); return; } // never wipe a commit message
+    if (e.target.id === 'q' || e.target.id === 'sbq') {
+      e.target.value = '';
+      if (e.target.id === 'q') doSearch(); else { S.sbq = ''; renderSidebar(); }
+      e.target.blur();
+    }
+    return;
+  }
+  if (inp) {
+    if (e.target.id === 'q' && e.key === 'Enter') { e.preventDefault(); nextMatch(e.shiftKey ? -1 : 1); }
+    return;
+  }
+  if (e.ctrlKey || e.metaKey || e.altKey) return;
+  if (e.key === '/') { e.preventDefault(); $('#q').focus(); return; }
+  if (e.key === 'r') { load(); return; }
+  const dn = e.key === 'ArrowDown' || e.key === 'j', up = e.key === 'ArrowUp' || e.key === 'k';
+  if (dn || up) {
+    e.preventDefault();
+    const cur = S.sel != null && S.idx.has(S.sel) ? S.idx.get(S.sel) : -1;
+    select(Math.min(S.commits.length - 1, Math.max(0, cur + (dn ? 1 : -1))), true);
+  }
+});
+
+// Auto refresh when the repo changes (commit, checkout, fetch, status change).
+// In --dev mode also reload the page when files in web/ change.
+async function poll() {
+  if (document.hidden || S.loading) return;
+  if (S.offline || !S.state) return load(!S.state);
+  try {
+    const st = await api('/api/state');
+    if (st.dev && S.devfp && st.dev !== S.devfp) return location.reload();
+    if (st.fp !== S.fp) load();
+  } catch (e) { if (e instanceof TypeError) setOffline(true); }
+}
+setInterval(poll, 1500);
+addEventListener('focus', poll);
+
+// ------------------------------------------------------------------ installable app (PWA)
+
+if (DESKTOP) {
+  // The Electron shell owns the server (random port per window), so no service worker / install.
+  $('#open').hidden = false;
+  $('#open').addEventListener('click', () => window.gitGraph.openRepo());
+} else if ('serviceWorker' in navigator) navigator.serviceWorker.register('/sw.js').catch(() => {});
+let installPrompt = null;
+addEventListener('beforeinstallprompt', e => {
+  e.preventDefault(); // show our own button instead of the browser's mini-infobar
+  installPrompt = e;
+  $('#install').hidden = false;
+});
+$('#install').addEventListener('click', async () => {
+  if (!installPrompt) return;
+  installPrompt.prompt();
+  await installPrompt.userChoice;
+  installPrompt = null;
+  $('#install').hidden = true;
+});
+addEventListener('appinstalled', () => { $('#install').hidden = true; toast('Installed. Find git-graph in your Start menu.'); });
+
+load(true);

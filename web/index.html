@@ -1,0 +1,80 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>git-graph</title>
+<meta name="theme-color" content="#21242b">
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="icon" href="icon.svg" type="image/svg+xml">
+<link rel="apple-touch-icon" href="icon-192.png">
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<header>
+  <div class="repo">
+    <svg class="ic" viewBox="0 0 16 16" style="width:16px;height:16px"><circle cx="4" cy="3.5" r="2" fill="none" stroke="currentColor" stroke-width="1.5"/><circle cx="4" cy="12.5" r="2" fill="none" stroke="currentColor" stroke-width="1.5"/><circle cx="12" cy="5" r="2" fill="none" stroke="currentColor" stroke-width="1.5"/><path d="M4 5.5v5M12 7c0 3-8 2-8 3.5" fill="none" stroke="currentColor" stroke-width="1.5"/></svg>
+    <b id="repo"></b><button id="branch" class="pill pillbtn" title="Switch branch"></button>
+  </div>
+  <div class="actions" id="actions" hidden>
+    <button class="btn act" id="fetch" title="Fetch all remotes"><svg class="ic" viewBox="0 0 16 16"><path d="M13 8a5 5 0 1 1-1.5-3.6M13 2.5V5h-2.5" fill="none" stroke="currentColor" stroke-width="1.6"/></svg><span>Fetch</span></button>
+    <div class="split">
+      <button class="btn act" id="pull"><svg class="ic" viewBox="0 0 16 16"><path d="M8 2v10M3.5 8 8 12.5 12.5 8" fill="none" stroke="currentColor" stroke-width="1.6"/></svg><span>Pull</span><b class="badge" id="pullN"></b></button><button class="btn act caret" id="pullMode" title="Pull mode">▾</button>
+      <div class="menu" id="pullMenu" hidden>
+        <button data-mode="ff">Fast-forward only</button>
+        <button data-mode="merge">Merge</button>
+        <button data-mode="rebase">Rebase</button>
+      </div>
+    </div>
+    <button class="btn act" id="push"><svg class="ic" viewBox="0 0 16 16"><path d="M8 14V4M3.5 8 8 3.5 12.5 8" fill="none" stroke="currentColor" stroke-width="1.6"/></svg><span>Push</span><b class="badge" id="pushN"></b></button>
+  </div>
+  <div class="search"><input id="q" placeholder="Search message, author, hash, ref   ( / )" autocomplete="off" spellcheck="false"><span id="qn"></span></div>
+  <span id="count" class="mut"></span>
+  <button id="open" class="btn" title="Open another repository (Ctrl+O)" hidden>Open…</button>
+  <button id="install" class="btn" title="Install as an app" hidden>Install app</button>
+  <button id="refresh" class="btn" title="Refresh (r)">Refresh</button>
+</header>
+<aside id="side"></aside>
+<main id="main">
+  <div id="colhead" class="cols"><div>Graph</div><div>Description</div><div>Author</div><div>Date</div><div>SHA</div></div>
+  <div id="vp" tabindex="0"><div id="spacer"><svg id="graph"></svg><div id="rows"></div></div></div>
+  <div id="diff" hidden>
+    <div class="dbar"><span class="t" id="dtitle"></span><button class="btn" id="dclose" title="Close (Esc)">Close</button></div>
+    <div class="dwrap" id="dbody"></div>
+  </div>
+  <div id="cedit" hidden>
+    <div class="dbar cbar">
+      <span class="t" id="ctitle"></span>
+      <span id="cleft" class="mut"></span>
+      <button class="btn" id="cours"></button>
+      <button class="btn" id="ctheirs"></button>
+      <button class="btn primary" id="csave">Save &amp; mark resolved</button>
+      <button class="btn" id="cclose" title="Close (Esc)">Close</button>
+    </div>
+    <div class="dwrap" id="cbody"></div>
+  </div>
+</main>
+<aside id="detail"><div class="empty">Select a commit</div></aside>
+<div id="offline" hidden>
+  <div class="box">
+    <img src="icon.svg" alt="" width="56" height="56">
+    <h2 id="offtitle">git-graph server isn't running</h2>
+    <div id="offhelp">
+      <p>Start it in WSL, then this window reconnects by itself:</p>
+      <code id="offcmd">git-graph ~/your-repo --no-open</code>
+    </div>
+    <p class="mut" id="offstatus">Retrying…</p>
+  </div>
+</div>
+<div id="modal" hidden>
+  <div class="mbox" role="dialog" aria-modal="true" aria-labelledby="mtitle">
+    <div class="mtitle" id="mtitle"></div>
+    <pre class="mout" id="mout"></pre>
+    <div class="mbtns"><button class="btn" id="mcancel" hidden>Cancel</button><button class="btn" id="mclose">Close</button></div>
+  </div>
+</div>
+<div class="menu ctx" id="ctx" role="menu" hidden></div>
+<div id="toast"></div>
+<script type="module" src="app.js"></script>
+</body>
+</html>

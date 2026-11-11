@@ -1,0 +1,14 @@
+{
+  "name": "git-graph",
+  "private": true,
+  "type": "module",
+  "description": "Local, read-only, GitKraken-style commit graph viewer",
+  "scripts": {
+    "app": "npm --prefix desktop start",
+    "app:dev": "npm --prefix desktop run dev",
+    "test": "npm run test:py && npm run test:js",
+    "test:py": "wsl python3 -m unittest discover tests",
+    "test:js": "node --test",
+    "icons": "wsl python3 scripts/make_icons.py"
+  }
+}

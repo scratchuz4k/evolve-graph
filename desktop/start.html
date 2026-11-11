@@ -1,0 +1,60 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src file:; style-src 'unsafe-inline'; img-src file:">
+<title>git-graph</title>
+<style>
+  :root { --bg: #1b1d23; --panel: #21242b; --line: #33373f; --fg: #d7dae0; --mut: #8a909c; --acc: #4ea1ff; --hov: #262b34; --del: #f06a6a }
+  @media (prefers-color-scheme: light) {
+    :root { --bg: #fff; --panel: #f6f7f9; --line: #dde0e5; --fg: #1f2328; --mut: #656d76; --acc: #0969da; --hov: #eef1f5; --del: #cf222e }
+  }
+  * { box-sizing: border-box }
+  html, body { margin: 0; height: 100%; background: var(--bg); color: var(--fg); font: 13px/1.45 system-ui, -apple-system, "Segoe UI", sans-serif }
+  /* same scrollbars as web/style.css */
+  :root { --sb: rgba(255,255,255,.13); --sbh: rgba(255,255,255,.26) }
+  @media (prefers-color-scheme: light) { :root { --sb: rgba(0,0,0,.16); --sbh: rgba(0,0,0,.32) } }
+  ::-webkit-scrollbar { width: 10px; height: 10px }
+  ::-webkit-scrollbar-track, ::-webkit-scrollbar-corner { background: transparent }
+  ::-webkit-scrollbar-button { display: none }
+  ::-webkit-scrollbar-thumb { background-color: var(--sb); background-clip: padding-box; border: 2px solid transparent; border-radius: 10px; min-height: 36px }
+  ::-webkit-scrollbar-thumb:hover, ::-webkit-scrollbar-thumb:active { background-color: var(--sbh) }
+  body { display: flex; align-items: center; justify-content: center; padding: 24px }
+  main { width: 100%; max-width: 520px; text-align: center }
+  h1 { font-size: 22px; margin: 14px 0 4px }
+  .mut { color: var(--mut) }
+  button.primary { margin: 22px 0 8px; padding: 9px 18px; font: inherit; font-weight: 600; color: #fff; background: var(--acc); border: 0; border-radius: 6px; cursor: pointer }
+  button.primary:hover { filter: brightness(1.1) }
+  kbd { font: 11px ui-monospace, Consolas, monospace; padding: 1px 5px; border: 1px solid var(--line); border-radius: 4px }
+  .recent { margin-top: 26px; text-align: left; border: 1px solid var(--line); border-radius: 8px; overflow: hidden; background: var(--panel) }
+  .recent h2 { margin: 0; padding: 8px 12px; font-size: 11px; text-transform: uppercase; letter-spacing: .05em; color: var(--mut); border-bottom: 1px solid var(--line) }
+  .recent button { display: block; width: 100%; text-align: left; padding: 7px 12px; background: none; border: 0; color: var(--fg); font: inherit; cursor: pointer }
+  .recent button:hover { background: var(--hov) }
+  .recent .name { font-weight: 600 }
+  .recent .path { display: block; color: var(--mut); font-size: 12px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap }
+  .error { margin-top: 18px; padding: 10px 12px; text-align: left; border: 1px solid var(--del); border-radius: 6px; color: var(--del); white-space: pre-wrap; word-break: break-word; font: 12px/1.5 ui-monospace, Consolas, monospace }
+  .spin { width: 28px; height: 28px; margin: 26px auto 10px; border: 3px solid var(--line); border-top-color: var(--acc); border-radius: 50%; animation: s .8s linear infinite }
+  @keyframes s { to { transform: rotate(360deg) } }
+  [hidden] { display: none !important }
+</style>
+</head>
+<body>
+<main>
+  <img src="../web/icon.svg" alt="" width="64" height="64">
+  <section id="loading" hidden>
+    <h1>Opening repository</h1>
+    <div class="mut" id="lpath"></div>
+    <div class="spin"></div>
+  </section>
+  <section id="welcome" hidden>
+    <h1>git-graph</h1>
+    <div class="mut">Commit graph for any repository on this machine or in WSL.</div>
+    <div class="error" id="error" hidden></div>
+    <button class="primary" id="open">Open repository…</button>
+    <div class="mut"><kbd>Ctrl</kbd> + <kbd>O</kbd></div>
+    <div class="recent" id="recent" hidden><h2>Recent</h2><div id="rlist"></div></div>
+  </section>
+</main>
+<script src="start.js"></script>
+</body>
+</html>
