@@ -999,6 +999,13 @@ const repoJira = (e, fn) => {
   if (!creds) return { ok: false, notConnected: true };
   return fn(creds).catch(err => ({ ok: false, error: err.message }));
 };
+/** Move to… is in both ticket drawers: Home's and a repository view's. */
+const anyJira = (e, fn) => {
+  if (!senderRepo(e) && !homeOf(e)) return null;
+  const creds = jiraCreds();
+  if (!creds) return { ok: false, notConnected: true };
+  return fn(creds).catch(err => ({ ok: false, error: err.message }));
+};
 const validKey = k => typeof k === 'string' && /^[A-Z][A-Z0-9_]*-\d+$/.test(k);
 
 ipcMain.handle('jira:repo:info', e => {
@@ -1033,11 +1040,11 @@ ipcMain.handle('jira:repo:issue', (e, key, fresh) => repoJira(e, async creds => 
   repoIssueCache.set(id, { at: Date.now(), issue });
   return { ok: true, issue };
 }));
-ipcMain.handle('jira:repo:transitions', (e, key) => repoJira(e, async creds => {
+ipcMain.handle('jira:repo:transitions', (e, key) => anyJira(e, async creds => {
   if (!validKey(key)) return { ok: false, error: 'Not an issue key.' };
   return { ok: true, transitions: await jira.transitions(creds, key) };
 }));
-ipcMain.handle('jira:repo:transition', (e, key, transitionId) => repoJira(e, async creds => {
+ipcMain.handle('jira:repo:transition', (e, key, transitionId) => anyJira(e, async creds => {
   if (!validKey(key)) return { ok: false, error: 'Not an issue key.' };
   await jira.transition(creds, key, String(transitionId));
   repoJiraChanged(creds, key);
@@ -1250,9 +1257,9 @@ async function smokeRun(W) {
       comments: [{ author: 'Steve Oliveira', created: now - 7200e3, html: '<p>Looks good on staging, moving to <b>UAT</b>.</p>' }, { author: 'Marcos Ferreira', created: now - 86400e3, html: '<p>PR is up.</p>' }] };
     renderDetail();
     await new Promise(r => setTimeout(r, 500)); // a handler that tried to run would show up as a page error
-    const rich = document.querySelector('#tdDesc .rich').innerHTML;
+    const rich = document.querySelector('#tdBody .rich').innerHTML;
     const safe = !/<script|<img|onerror|javascript:/i.test(rich) && rich.includes('href="https://example.atlassian.net/browse/CPQ-500"') && !window.__xss;
-    const meta = document.querySelectorAll('#tdMeta .tmi, #tdHead > span').length, buttons = document.querySelectorAll('.jt .igo, .jt .c-go').length;
+    const meta = document.querySelectorAll('#tdMeta .tmi, #tdHead > span, #tdHead > button').length, buttons = document.querySelectorAll('.jt .igo, .jt .c-go').length;
     return { branch: document.getElementById('swName') && document.getElementById('swName').value, repos: document.querySelectorAll('#swRepo option').length,
       existing: document.querySelectorAll('#swExisting .xrow').length, bases: document.querySelectorAll('#swBases option').length, error: SW && SW.branches && SW.branches.error,
       formHidden: document.getElementById('swNewRow').hidden && document.getElementById('swGo').hidden, newButton: !document.getElementById('swNew').hidden,
@@ -1321,9 +1328,16 @@ async function smokeRun(W) {
     // Jira knows): only reported, since it depends on your Jira; GG_SMOKE_SHOT adds screenshots
     const jv = await R.view.webContents.executeJavaScript(`(async () => {
       const wait = ms => new Promise(r => setTimeout(r, ms)), q = s => document.querySelector(s);
-      for (let i = 0; i < 60 && q('#jpill') && q('#jpill').hidden && !q('#side .jdot'); i++) await wait(100);
+      for (let i = 0; i < 60 && q('#jpill') && q('#jpill').hidden; i++) await wait(100);
       const pill = q('#jpill') && !q('#jpill').hidden ? q('#jpill').innerText.replace(/\\s+/g, ' ') : '';
-      const dots = [...document.querySelectorAll('#side .jdot')].map(d => d.title.split('\\n')[0]);
+      // the current branch's panel: click it open, read its Jira key, close it again
+      const cur = q('#side .sb-item.cur');
+      let dots = [];
+      if (cur) {
+        cur.click(); await wait(300);
+        dots = [...document.querySelectorAll('#sbpanel .sbm-jira .jkey')].map(a => a.textContent);
+        if (q('#side .sb-item.cur.open')) q('#side .sb-item.cur').click();
+      }
       let card = false, prefill = '';
       if (pill && q('#rows .row.wip')) {
         q('#rows .row.wip').click(); await wait(1200);
@@ -1331,7 +1345,7 @@ async function smokeRun(W) {
       }
       return { pill, dots, card, prefill };
     })()`);
-    lines.push(`SMOKE JIRA REPO pill=${jv.pill || '-'} dots=${jv.dots.join(', ') || '-'} card=${jv.card} prefill="${jv.prefill}"`);
+    lines.push(`SMOKE JIRA REPO pill=${jv.pill || '-'} details=${jv.dots.join(', ') || '-'} card=${jv.card} prefill="${jv.prefill}"`);
     if (jv.pill) {
       // After Push, the whole way through Jira but without moving anything: "move it to" its own status
       const [key, ...st] = jv.pill.split(' '), keep = state.jiraPrefs;

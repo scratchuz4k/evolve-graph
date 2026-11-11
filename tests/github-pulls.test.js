@@ -47,6 +47,15 @@ test('repoPulls merges open and recent pull requests and maps their state', asyn
   await assert.rejects(gh.repoPulls('tok', '../evil', f), /not a GitHub repository/);
 });
 
+test('mapPull keeps labels (safe colours only) and requested reviewers and teams', () => {
+  const p = gh.mapPull({ number: 7, state: 'open', html_url: 'u', title: 't',
+    labels: [{ name: 'bug', color: 'd73a4a' }, { name: 'x', color: 'red;background:url(x)' }, { name: '' }],
+    requested_reviewers: [{ login: 'ana' }, null], requested_teams: [{ slug: 'core' }] });
+  assert.deepEqual(p.labels, [{ name: 'bug', color: 'd73a4a' }, { name: 'x', color: '' }]);
+  assert.deepEqual(p.reviewers, ['ana', '@core']);
+  assert.deepEqual(gh.mapPull({ number: 1, state: 'open' }).labels, []);
+});
+
 test('branchPulls matches local branches by upstream and remote branches by remote', () => {
   const remotes = { origin: 'me/app', upstream: 'acme/app' };
   const pulls = [

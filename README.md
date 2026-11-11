@@ -46,6 +46,15 @@ the branch that came in; click to jump), then the changed files.
 - **Pull mode** (▾ next to Pull): fast-forward only (default), merge, or rebase. Remembered.
 - **Push** on a branch without an upstream asks first, then pushes with `-u` to the branch's
   push remote, `remote.pushDefault`, or `origin`.
+- **Sidebar sections:** Local starts open; Remote, Tags and Stashes start folded. Which ones are
+  open is remembered.
+- **Branch panel:** click a branch in the sidebar (local or remote) to jump to it and open its
+  panel beside the sidebar, level with the branch; click it again, press Esc or click elsewhere
+  to close (desktop app, with the integrations connected): its
+  pull request (number and state in the pill, title, base, requested reviewers, labels;
+  **Create pull request…** when it has none open), its CI checks (summary and a bar of passed / running / failing, then every check,
+  failing first, with its time and a link to its run; **+N more** past five) and its Jira issue
+  (the key opens the ticket, where the status button is **Move to…**).
 - **Switch branch:** double-click a branch in the sidebar (or right-click → Check out). Double-clicking a **remote** branch (e.g.
   `origin/feature`) checks it out as a local branch that tracks it (`git switch -c feature
   --track origin/feature`), or switches to that local branch if it already exists. Uncommitted
@@ -213,7 +222,8 @@ npm run shortcut     # adds "evolve-graph" to the Start menu (remove: scripts\in
   **Only my issues** and a filter (key, summary, status, assignee). Kanban boards show just their
   backlog. Jira Software Agile API (`/rest/agile/1.0/board…`), same API token; cached a minute,
   ↻ reloads.
-- **Ticket drawer** (click a ticket, here or in My issues): status, priority, assignee,
+- **Ticket drawer** (click a ticket, here or in My issues): status (click it for **Move to…**,
+  the issue's transitions), priority, assignee,
   reporter, type, sprint, parent, labels, components, fix versions, created / updated; the
   description; sub-tasks and linked issues (click one to open it); the latest 10 comments.
   Description and comments are Jira's HTML cut down to plain formatting (no scripts, images,
@@ -238,15 +248,15 @@ npm run shortcut     # adds "evolve-graph" to the Start menu (remove: scripts\in
   (`feature/CPQ-571-fix-total`, `CPQ-571-Display-…`, `story/CPQ-571`; the first key wins):
   - The checked-out branch's issue: a pill next to the repository name (key + status) and a card
     at the top of the working tree panel (key, status, summary, assignee, type, ↗ opens it in
-    Jira). Click the key, the summary or the pill for the **full ticket** in the drawer (the same
-    details as the ticket drawer on Home; ↻ reloads; linked issues, sub-tasks and the parent
-    open there too).
+    Jira). Click the key, the summary or the pill for the **full ticket** in the drawer: the same
+    ticket as Home's ticket drawer, drawn by the same code (`web/ticket.js`), without Start work;
+    ↻ reloads; linked issues, sub-tasks and the parent open there too).
   - **Move to…**: click the status (card or ticket) for the issue's transitions now
-    (`Transition → Status`); picking one applies it and refreshes the dots, the card and Home.
-  - **Status dots** on local branches in the sidebar: grey to do, blue in progress, green done;
-    key, status and summary on hover. One JQL search (`key in (…)`) for all the branches, cached a
-    minute (re-asked when the branches change, and every 1½ minutes while the window is shown).
-    Keys Jira doesn't know or you can't see get no dot.
+    (`Transition → Status`); picking one applies it and refreshes the card, the branch panel and Home.
+  - **Branch panel** (click a local branch in the sidebar): its issue key (opens the ticket,
+    with **Move to…**), status and a link to Jira. One JQL search (`key in (…)`) for all the branches,
+    cached a minute (re-asked when the branches change, and every 1½ minutes while the window is
+    shown). Keys Jira doesn't know or you can't see show nothing.
   - **Commit summary**: on such a branch an empty summary starts as `CPQ-571: ` (cursor after
     it). Only once per branch: what you type, or deleting it, is kept. The prefix alone doesn't
     count as a message (Commit stays disabled; Amend still starts from the last message).
@@ -257,10 +267,10 @@ npm run shortcut     # adds "evolve-graph" to the Start menu (remove: scripts\in
   three, ↻ reloads.
 
 **Pull requests** (repository view, with GitHub connected)
-- Each sidebar branch on a GitHub remote shows its pull request: a pill with the number,
-  green = open, grey = draft, purple = merged, red = closed. Hover for the title and base;
-  click to open it in the default browser. A local branch shows its upstream's pull request;
-  remote branches (`origin/x`) their own. The open one wins over older merged/closed ones; a
+- Remote branches (`origin/x`) on GitHub show their pull request in the sidebar: a pill with the
+  number, green = open, grey = draft, purple = merged, red = closed. Hover for the title and base;
+  click to open it in the default browser. A local branch shows its upstream's pull request in
+  its panel (click the branch): the pill with number and state, and the title. The open one wins over older merged/closed ones; a
   merged or closed one shows only while the branch is still at that pull request's last commit
   (so a long-lived `dev` that moved on isn't marked merged).
 - Pull requests are listed once per GitHub remote (every open one plus the 100 most recently
@@ -291,8 +301,10 @@ npm run shortcut     # adds "evolve-graph" to the Start menu (remove: scripts\in
 **GitHub checks**
 - In a repository whose remote (`origin`, else the first one) is on GitHub, with GitHub
   connected, a dot shows each commit's CI status: green passed, red failed, yellow running, grey
-  skipped / neutral. On the newest 50 commits, on every branch in the sidebar (its tip) and on any
-  commit you open in the drawer; not on the rest of the history.
+  skipped / neutral. Asked for the newest 50 commits, the local branches' tips and any commit you
+  open in the drawer; a remote branch's tip only when you click it (its panel shows "Loading
+  checks…" meanwhile, and the pull request line "Loading…" until the first answer). Not for the
+  rest of the history.
 - It merges GitHub Actions and other check runs with the older commit statuses (CircleCI,
   Jenkins, Vercel…): one failing check makes the commit red.
 - Hover a dot (click to keep it open) for its checks, failing ones first, with their state, how
@@ -356,7 +368,7 @@ npm run shortcut     # adds "evolve-graph" to the Start menu (remove: scripts\in
   made-up issues (nothing is sent to Jira and no branch is created); with the fixture it finds
   the CPQ-571 branch that's only on origin and suggests `…-2` for a new one.
   With Jira connected and a checked-out branch naming a real issue, `SMOKE JIRA REPO` reports
-  the pill, the sidebar dots, the card and the summary prefill (and `GG_SMOKE_SHOT` saves the
+  the pill, the card and the summary prefill (and `GG_SMOKE_SHOT` saves the
   card, the Move to… menu and the ticket), and `SMOKE JIRA AFTER PUSH` runs the After Push move
   against Jira with the issue's own status as target, so nothing moves.
 
@@ -403,7 +415,8 @@ web/app.js         UI: virtualized commit list, sidebar, commit drawer, diff vie
 web/layout.js      lane algorithm (pure function, unit tested)
 web/conflict.js    conflict-marker parser for the conflict editor (unit tested)
 web/ci.js          GitHub CI status dots, check list popover and drawer section (desktop app only)
-web/jira.*         Jira in the repository view: issue pill + card + ticket, sidebar dots, summary prefill, Move to…, After Push (desktop only)
+web/jira.*         Jira in the repository view: issue pill + card + ticket, branch panel, summary prefill, After Push (desktop only)
+web/ticket.*       a Jira ticket (header, details, description, sub-tasks, links, comments, Move to…, HTML sanitizer): Home's ticket drawer and the repository view's (Home loads it as ../web/ticket.*)
 web/diffview.js    diff view table: syntax colours (brackets by depth) and changed words on edited lines (unit tested)
 web/openin.js      desktop only: Open in VS Code / terminal / Explorer buttons and file menus
 web/sw.js          service worker for the browser install (not used in Electron)
@@ -419,7 +432,7 @@ desktop/start.*    welcome / loading / error screen
 desktop/build/icon.ico
 desktop/scripts/install-shortcut.ps1
 scripts/make_icons.py   renders PNG + ICO icons (npm run icons)
-tests/             test_server.py (unittest); layout, conflict, github, github-pulls, github-ci, legacy-token, envcheck, jira, open, diffview .test.js (node:test)
+tests/             test_server.py (unittest); layout, conflict, github, github-pulls, github-ci, ci-watch, legacy-token, envcheck, jira, open, diffview .test.js (node:test)
 ```
 
 ## API

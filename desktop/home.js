@@ -110,6 +110,20 @@ function showMenu(x, y, p) {
     else if (a.dataset.a === 'remove') { await api.remove(p); status.delete(p); await refresh(); }
   };
 }
+/** A menu of {label, action, disabled, on, sep} items (Move to…). */
+function listMenu(x, y, items) {
+  const m = $('menu');
+  m.innerHTML = items.map((it, i) => (it.sep ? '<hr>' : `<button data-i="${i}"${it.disabled ? ' disabled' : ''}${it.on ? ' class="on"' : ''}>${esc(it.label)}</button>`)).join('');
+  m.hidden = false;
+  m.style.left = Math.max(6, Math.min(x, innerWidth - m.offsetWidth - 6)) + 'px';
+  m.style.top = Math.min(y, innerHeight - m.offsetHeight - 6) + 'px';
+  m.onclick = e => {
+    const b = e.target.closest('button[data-i]');
+    if (!b || b.disabled) return;
+    m.hidden = true;
+    items[+b.dataset.i].action();
+  };
+}
 $('grid').addEventListener('click', e => {
   const p = cardPath(e);
   if (!p) return;
@@ -412,24 +426,9 @@ api.onGithubDeviceDone(async r => {
 const ISS = { list: null, error: '', connected: null, loading: false };
 // Issue type icons like Jira's: bug, task (checkbox), story (bookmark), epic (lightning), sub-task.
 // Matched by name in English or Portuguese (Problema, Tarefa, História…).
-const TYPE_SVG = {
-  bug: '<svg viewBox="0 0 16 16"><g fill="none" stroke="#e5493a" stroke-width="1.5" stroke-linecap="round"><ellipse cx="8" cy="9.2" rx="3.6" ry="4.6"/><path d="M8 4.6v9.2M5.8 3.2 6.7 4.8M10.2 3.2 9.3 4.8M4.4 7.5H2.2M4.4 10.5H2.2M11.6 7.5h2.2M11.6 10.5h2.2M5 13l-1.4 1.4M11 13l1.4 1.4"/></g></svg>',
-  task: '<svg viewBox="0 0 16 16"><rect x="1" y="1" width="14" height="14" rx="3" fill="#4bade8"/><path d="M4.5 8.2 7 10.6l4.6-5" fill="none" stroke="#fff" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg>',
-  story: '<svg viewBox="0 0 16 16"><path d="M4 1.8h8v12.4L8 11l-4 3.2z" fill="none" stroke="#63ba3c" stroke-width="1.6" stroke-linejoin="round"/></svg>',
-  epic: '<svg viewBox="0 0 16 16"><path d="M9.6 1.5 3.5 9h4.1l-1.2 5.5L12.5 7H8.4z" fill="none" stroke="#904ee2" stroke-width="1.5" stroke-linejoin="round"/></svg>',
-  subtask: '<svg viewBox="0 0 16 16"><rect x="1.5" y="1.5" width="13" height="13" rx="3" fill="none" stroke="#4bade8" stroke-width="1.5"/><rect x="5" y="5" width="6" height="6" rx="1" fill="#4bade8"/></svg>',
-};
-const TYPE_KIND = { bug: 'bug', problema: 'bug', defeito: 'bug', erro: 'bug', incidente: 'bug', task: 'task', tarefa: 'task', story: 'story', historia: 'story', 'user story': 'story',
-  'historia de usuario': 'story', epic: 'epic', epico: 'epic', subtask: 'subtask', 'sub-task': 'subtask', subtarefa: 'subtask', 'sub-tarefa': 'subtask' };
-function typeIcon(i) {
-  const name = String(i.type || '').normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase().trim();
-  const kind = TYPE_KIND[name] || (i.subtask ? 'subtask' : null);
-  if (!name && !i.subtask) return '<span class="ticon" title=""></span>'; // not known yet (a parent / link before its details load)
-  const svg = kind ? TYPE_SVG[kind]
-    : `<svg viewBox="0 0 16 16"><rect x="1" y="1" width="14" height="14" rx="3" fill="#8a909c"/><text x="8" y="11.5" text-anchor="middle" font-size="9" font-weight="700" fill="#fff" font-family="system-ui,sans-serif">${esc((i.type || '?')[0].toUpperCase())}</text></svg>`;
-  return `<span class="ticon" title="${esc(i.type)}">${svg}</span>`;
-}
-const PRIO = { highest: ['⇈', 'var(--del)'], high: ['↑', 'var(--del)'], medium: ['=', 'var(--warn)'], low: ['↓', 'var(--acc)'], lowest: ['⇊', 'var(--acc)'] };
+// type icons and priority marks: the shared ticket module (../web/ticket.js)
+const T = globalThis.GGTicket;
+const typeIcon = T.typeIcon, PRIO = T.PRIO;
 const GROUPS = [['indeterminate', 'In progress'], ['new', 'To do'], ['done', 'Done']];
 
 async function loadIssues(fresh) {
@@ -821,94 +820,42 @@ async function loadDetail() {
   if (r && r.ok) w.detail = r.issue; else w.detailError = (r && r.error) || 'Could not load the ticket.';
   renderDetail();
 }
-// Jira's HTML (description, comments), cut down to plain formatting: no scripts, styles, images or
-// attributes except http(s) links (opened in the browser).
-const SAFE_TAGS = new Set(['P', 'BR', 'STRONG', 'B', 'EM', 'I', 'U', 'S', 'DEL', 'INS', 'SUB', 'SUP', 'CODE', 'PRE', 'TT', 'UL', 'OL', 'LI', 'A', 'H1', 'H2', 'H3', 'H4', 'H5', 'H6', 'BLOCKQUOTE', 'TABLE', 'THEAD', 'TBODY', 'TR', 'TH', 'TD', 'SPAN', 'DIV', 'HR']);
-const DROP_TAGS = new Set(['SCRIPT', 'STYLE', 'IFRAME', 'OBJECT', 'EMBED', 'FORM', 'INPUT', 'BUTTON', 'TEXTAREA', 'SELECT', 'LINK', 'META', 'SVG', 'MATH', 'TEMPLATE']);
-function safeHtml(html, site) {
-  // Rename every tag that could load or run something before the parser sees it (Chromium starts
-  // loading an <img> even in a template, and fires its onerror: only the page's CSP stopped that).
-  const neutral = String(html || '')
-    .replace(/<[^>]*>/g, tag => tag.replace(/(\s)on([a-z]+\s*=)/gi, '$1data-x-on$2')) // no event handler attributes at all
-    .replace(/<(img|image|source|track|input|link|meta|base|embed|frame)\b([^>]*)>/gi, '<gg-x-$1$2></gg-x-$1>') // void tags: close them
-    .replace(/<(\/?)(picture|video|audio|iframe|frameset|object|applet|script|style|svg|math|template|noscript)\b/gi, '<$1gg-x-$2');
-  const tpl = document.createElement('template');
-  tpl.innerHTML = neutral;
-  const doc = tpl.content.ownerDocument, root = tpl.content;
-  const walk = node => {
-    for (const el of [...node.children]) {
-      if (el.tagName === 'GG-X-IMG') { el.replaceWith(doc.createTextNode(el.getAttribute('alt') ? `[image: ${el.getAttribute('alt')}]` : '[image]')); continue; }
-      if (DROP_TAGS.has(el.tagName) || el.tagName.startsWith('GG-X-')) { el.remove(); continue; }
-      if (el.tagName === 'IMG') { el.replaceWith(doc.createTextNode(el.getAttribute('alt') ? `[image: ${el.getAttribute('alt')}]` : '[image]')); continue; }
-      walk(el);
-      if (!SAFE_TAGS.has(el.tagName)) { el.replaceWith(...el.childNodes); continue; }
-      const href = el.tagName === 'A' ? el.getAttribute('href') || '' : '';
-      for (const a of [...el.attributes]) el.removeAttribute(a.name);
-      if (el.tagName === 'A') {
-        const url = href.startsWith('/') && site ? site + href : href;
-        if (/^https?:\/\//i.test(url)) { el.setAttribute('href', url); el.setAttribute('target', '_blank'); }
-      }
-    }
-  };
-  walk(root);
-  return tpl.innerHTML;
-}
-const siteOf = url => (/^(https:\/\/[^/]+)/.exec(url || '') || [])[1] || '';
+const siteOf = T.siteOf;
 /** A ticket mentioned in the drawer (sub-task, link, parent) as something openStart() can open. */
 const refIssue = (x, url) => ({ key: x.key, summary: x.summary || '', status: x.status || '', statusCat: x.statusCat || 'new', type: x.type || '', priority: '',
   project: x.key.split('-')[0], url: `${siteOf(url)}/browse/${x.key}`, parent: null, assignee: null, updated: 0 });
 /** Click on a parent / sub-task / linked ticket in the drawer: show that ticket instead. */
 function openRef(e) {
-  const a = e.target.closest('.tref');
+  const mv = e.target.closest('[data-tmove]');
+  if (mv) { e.preventDefault(); return T.moveMenu(mv, mv.dataset.tmove, moveCtx()); }
+  const a = e.target.closest('.tref[data-jopen]');
   if (!a) return;
   e.preventDefault();
-  openStart(refIssue({ key: a.dataset.ref, summary: a.dataset.sum }, SW && SW.issue.url));
+  openStart(refIssue({ key: a.dataset.jopen, summary: a.dataset.sum }, SW && SW.issue.url));
 }
-// Header line next to the key: status, priority, sprint.
-function headHtml() {
-  const w = SW, i = w.detail || w.issue;
-  const [pg, pc] = PRIO[(i.priority || '').toLowerCase()] || ['', ''];
-  return `<span class="ist ${esc(i.statusCat)}" title="Status">${esc(i.status)}</span>`
-    + (i.priority ? `<span class="thp" style="color:${pc}" title="Priority">${pg ? `<b>${pg}</b> ` : ''}${esc(i.priority)}</span>` : '')
-    + (w.sprint ? `<span class="thp mut" title="Sprint">◷ ${esc(w.sprint)}</span>` : '');
-}
-// Third line, under the title: who, parent, labels / components / versions, dates. Each item says what it is on hover.
-function metaHtml() {
-  const w = SW, i = w.detail || w.issue, item = (title, v) => (v ? `<span class="tmi" title="${title}">${v}</span>` : '');
-  const tags = (title, l) => (l && l.length ? item(title, l.map(x => `<span class="tag">${esc(x)}</span>`).join(' ')) : '');
-  const date = (label, t) => (t ? item(`${label} ${new Date(t).toLocaleString()}`, `${label.toLowerCase()} ${rel(t / 1000)}`) : '');
-  return item('Assignee', i.assignee ? `${avatar(i.assignee.name)}${esc(i.assignee.name)}` : '<span class="mut">Unassigned</span>')
-    + (w.detail && i.reporter ? item('Reporter', `<span class="mut">by</span> ${esc(i.reporter.name)}`) : '')
-    + (i.parent ? item(`Parent: ${esc(i.parent.summary)}`, `<span class="mut">in</span> <a href="#" class="tref" data-ref="${esc(i.parent.key)}" data-sum="${esc(i.parent.summary)}">${esc(i.parent.key)}</a>`) : '')
-    + tags('Labels', i.labels) + tags('Components', i.components) + tags('Fix versions', i.fixVersions)
-    + date('Created', i.created) + date('Updated', i.updated);
-}
+// The ticket: the shared renderer (../web/ticket.js), as in a repository view's drawer.
+const drawCtx = { esc, rel, avatar };
 function renderDetail() {
   const w = SW;
   if (!w || !$('tdMeta')) return;
-  $('tdMeta').innerHTML = metaHtml();
-  $('tdHead').innerHTML = headHtml();
-  $('tdType').innerHTML = typeIcon(w.detail || w.issue); // known once the details arrive
-  const d = w.detail, box = $('tdBody');
-  if (!d) {
-    $('tdDesc').innerHTML = w.detailError ? `<div class="err">${esc(w.detailError)}</div>`
-      : '<div class="tsec"><h4>Description</h4><div class="skel" style="width:80%"></div><div class="skel" style="width:95%"></div><div class="skel" style="width:60%"></div></div>';
-    box.innerHTML = '';
-    return;
-  }
-  const site = siteOf(d.url);
-  const ref = x => `<div class="tlink"><span class="ist ${esc(x.statusCat)}">${esc(x.status)}</span><a href="#" class="tref" data-ref="${esc(x.key)}" data-sum="${esc(x.summary)}">${esc(x.key)}</a><span class="tls">${esc(x.summary)}</span></div>`;
-  const byLabel = new Map();
-  for (const l of d.links) byLabel.set(l.label, [...(byLabel.get(l.label) || []), l]);
-  $('tdDesc').innerHTML = `<div class="tsec"><h4>Description</h4>${d.descriptionHtml ? `<div class="rich">${safeHtml(d.descriptionHtml, site)}</div>` : '<div class="mut">No description.</div>'}</div>`;
-  box.innerHTML = (d.subtasks.length ? `<div class="tsec"><h4>Sub-tasks <span class="mut">${d.subtasks.length}</span></h4>${d.subtasks.map(ref).join('')}</div>` : '')
-    + (d.links.length ? `<div class="tsec"><h4>Linked issues</h4>${[...byLabel].map(([label, l]) => `<div class="tll">${esc(label)}</div>${l.map(ref).join('')}`).join('')}</div>` : '')
-    + `<div class="tsec"><h4>Comments <span class="mut">${d.commentTotal}</span></h4>`
-    + (d.comments.length ? d.comments.map(c => `<div class="tcom"><div class="tch">${avatar(c.author)}<b>${esc(c.author)}</b><span class="mut" title="${new Date(c.created).toLocaleString()}">${rel(c.created / 1000)}</span></div><div class="rich">${safeHtml(c.html, site)}</div></div>`).join('')
-      + (d.commentTotal > d.comments.length ? `<div class="help"><a href="${esc(d.url)}" target="_blank">${d.commentTotal - d.comments.length} older in Jira</a></div>` : '')
-      : '<div class="mut">No comments.</div>')
-    + '</div>';
+  const i = w.detail ? { ...w.issue, ...w.detail } : w.issue;
+  $('tdHead').innerHTML = T.head(i, { sprint: w.sprint });
+  $('tdMeta').innerHTML = T.meta(i, w.detail, drawCtx);
+  $('tdType').innerHTML = typeIcon(i); // known once the details arrive
+  $('tdBody').innerHTML = w.detail ? T.sections(w.detail, drawCtx)
+    : w.detailError ? `<div class="err">${esc(w.detailError)}</div>` : T.loading();
 }
+// Move to…: the issue's transitions under its status; afterwards the drawer, My issues and the board catch up
+const moveCtx = () => ({
+  transitions: key => api.jiraTransitions(key),
+  transition: (key, id) => api.jiraTransition(key, id),
+  menu: listMenu, menuOpen: () => !$('menu').hidden, toast,
+  after: key => {
+    if (SW && SW.issue.key === key) { SW.detail = null; loadDetail(); }
+    loadIssues(true);
+    if (BD.board) loadBacklog(true);
+  },
+});
 async function loadBranches() {
   const w = SW;
   if (!w || !w.repo) return;
@@ -950,7 +897,7 @@ function renderStart() {
     + `<a class="tkey" href="${esc(i.url)}" target="_blank" title="Open in Jira">${esc(i.key)} ↗</a><span class="thead" id="tdHead"></span><span class="sp" style="flex:1"></span>`
     + '<button class="dx" data-close title="Close (Esc)">×</button></div><div class="dbody">'
     + `<h3 class="tsum">${esc(i.summary)}</h3>`
-    + '<div class="tline" id="tdMeta"></div><div id="tdDesc"></div>'
+    + '<div class="tline" id="tdMeta"></div>'
     + '<div id="tdBody"></div></div>'
     // the branch: pinned at the bottom, next to the buttons
     + '<div class="tfoot">'
@@ -967,8 +914,8 @@ function renderStart() {
     + '<button class="btn" data-close>Close</button><button class="btn" id="swNew" hidden>+ New branch</button>'
     + '<button class="btn primary" id="swGo" hidden>Create branch &amp; open</button></div></div>', 'ticket');
   $('tdBody').addEventListener('click', openRef);
-  $('tdDesc').addEventListener('click', openRef);
   $('tdMeta').addEventListener('click', openRef);
+  $('tdHead').addEventListener('click', openRef);
   renderDetail();
   $('swName').addEventListener('input', e => { w.branch = e.target.value; w.nameEdited = true; updateStart(); });
   $('swBase').addEventListener('input', e => { w.base = e.target.value; updateStart(); });

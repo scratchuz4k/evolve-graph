@@ -281,6 +281,8 @@ function mapPull(p) {
     head: { slug: p.head && p.head.repo ? p.head.repo.full_name : null, ref: p.head ? p.head.ref : '', sha: p.head ? p.head.sha : '' },
     base: { slug: p.base && p.base.repo ? p.base.repo.full_name : null, ref: p.base ? p.base.ref : '' },
     updated: p.updated_at ? Date.parse(p.updated_at) : 0,
+    labels: (p.labels || []).map(l => ({ name: l.name || '', color: /^[0-9a-f]{6}$/i.test(l.color || '') ? l.color : '' })).filter(l => l.name),
+    reviewers: [...(p.requested_reviewers || []).map(u => u && u.login), ...(p.requested_teams || []).map(t => t && t.slug && '@' + t.slug)].filter(Boolean),
   };
 }
 

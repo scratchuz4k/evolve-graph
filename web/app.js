@@ -1,6 +1,6 @@
 import { layout } from './layout.js';
 import { parseConflicts, choose, buildResult } from './conflict.js';
-import { ciInit, ciWatch, ciDecorate } from './ci.js';
+import { ciInit, ciWatch, ciDecorate, ciPanel } from './ci.js';
 import { initJira, jiraRefresh, jiraSidebar, jiraCard, jiraPrefill, jiraOnlyPrefix, jiraAfterPush } from './jira.js';
 import { initOpenIn } from './openin.js';
 import { diffHtml } from './diffview.js';
@@ -15,7 +15,9 @@ const COLORS = ['#4ea1ff', '#f78c40', '#57c785', '#e05d9e', '#b388ff', '#e2b340'
 const S = {
   commits: [], rows: [], idx: new Map(), refs: [], state: null, sel: null, hasMore: false,
   matches: [], mset: new Set(), mi: -1, dtok: 0, ftok: 0, fp: null, devfp: null, loading: false,
-  detail: null, closed: new Set(), sbq: '', selT: 0, offline: false,
+  // sidebar sections folded (remembered; at first only Local is open)
+  closed: (() => { try { const v = localStorage.getItem('gg:sbClosed'); return new Set(v != null ? JSON.parse(v) : ['remote', 'tags', 'stashes']); } catch { return new Set(['remote', 'tags', 'stashes']); } })(),
+  detail: null, sbPanel: null, sbq: '', selT: 0, offline: false,
   busy: null, // name of the running write action (one at a time)
   draft: { summary: '', desc: '', amend: false }, // commit message survives refreshes
   pullMode: (() => { try { return localStorage.getItem('gg:pullMode') || 'ff'; } catch { return 'ff'; } })(),
@@ -291,23 +293,25 @@ function setSideWidth(w, save) {
   schedule();
 }
 // top bar: what is shown, short hash + copy, file view, pin, close
+const dbtn = (act, icon, title, on) => `<button class="ib${on ? ' on' : ''}" data-dact="${act}" title="${title}">${icon}</button>`;
+const pinTitle = () => S.pinned ? 'Unpin: float over the graph' : 'Pin beside the graph';
+const treeTitle = () => S.fileTree ? 'Show files as a list' : 'Show files as a folder tree';
+// pin + close: the end of every drawer's top bar (commit, pull request, Jira ticket)
+const drawerBtns = () => dbtn('pin', IC.pin, pinTitle(), S.pinned) + dbtn('close', IC.x, 'Close (Esc)');
 function drawerHead(kind, h) {
-  const b = (act, icon, title, on) => `<button class="ib${on ? ' on' : ''}" data-dact="${act}" title="${title}">${icon}</button>`;
   return `<div class="dhead"><span class="dkind">${kind}</span>`
     + (h ? `<code class="dsha" title="${h}">${h.slice(0, 7)}</code><button class="ib" data-copy="${h}" title="Copy full hash">${IC.copy}</button>` : '')
     + '<span class="sp"></span>'
-    + b('tree', IC.tree, S.fileTree ? 'Show files as a list' : 'Show files as a folder tree', S.fileTree)
-    + b('pin', IC.pin, S.pinned ? 'Unpin: float over the graph' : 'Pin beside the graph', S.pinned)
-    + b('close', IC.x, 'Close (Esc)')
+    + dbtn('tree', IC.tree, treeTitle(), S.fileTree)
+    + drawerBtns()
     + '</div>';
 }
 function refreshDrawerHead() {
   const h = $('#detail .dhead');
   if (!h) return;
-  h.querySelector('[data-dact="tree"]').classList.toggle('on', S.fileTree);
-  h.querySelector('[data-dact="pin"]').classList.toggle('on', S.pinned);
-  h.querySelector('[data-dact="pin"]').title = S.pinned ? 'Unpin: float over the graph' : 'Pin beside the graph';
-  h.querySelector('[data-dact="tree"]').title = S.fileTree ? 'Show files as a list' : 'Show files as a folder tree';
+  const pin = h.querySelector('[data-dact="pin"]'), tree = h.querySelector('[data-dact="tree"]');
+  if (pin) { pin.classList.toggle('on', S.pinned); pin.title = pinTitle(); }
+  if (tree) { tree.classList.toggle('on', S.fileTree); tree.title = treeTitle(); }
 }
 function setDetailEmpty(msg, err) {
   $('#detail').innerHTML = drawerHead('') + `<div class="empty${err ? ' err' : ''}">${esc(msg)}</div>`;
@@ -962,7 +966,11 @@ function closeDiff() {
 function renderSidebar() {
   if (drag) { S.sidebarPending = true; return; } // re-rendering would cancel the drag in progress
   const q = S.sbq.toLowerCase(), ok = r => !q || r.name.toLowerCase().includes(q);
-  const item = r => `<div class="sb-item${r.current ? ' cur' : ''}${S.idx.has(r.target) ? '' : ' off'}" data-t="${r.target}" data-kind="${r.type}" data-name="${esc(r.name)}"${r.type === 'tag' ? '' : ' draggable="true"'} title="${esc(r.name)}${r.upstream ? ' → ' + esc(r.upstream) : ''}${r.type === 'tag' ? '' : '\nDouble-click to check out, drag onto a branch to merge, right-click for more'}"><span class="nm">${esc(r.short)}</span>${prBadge(r)}<span class="ab">${r.gone ? 'gone' : (r.ahead ? '↑' + r.ahead : '') + (r.behind ? ' ↓' + r.behind : '')}</span></div>`;
+  const item = r => {
+    const br = r.type !== 'tag', open = br && S.sbPanel === `${r.type}:${r.name}`;
+    return `<div class="sb-item${r.current ? ' cur' : ''}${S.idx.has(r.target) ? '' : ' off'}${open ? ' open' : ''}" data-t="${r.target}" data-kind="${r.type}" data-name="${esc(r.name)}"${br ? ' draggable="true"' : ''} title="${esc(r.name)}${r.upstream ? ' → ' + esc(r.upstream) : ''}${br ? '\nClick for details, double-click to check out, drag onto a branch to merge, right-click for more' : ''}">`
+      + `<span class="nm">${esc(r.short)}</span>${prBadge(r)}<span class="ab">${r.gone ? 'gone' : (r.ahead ? '↑' + r.ahead : '') + (r.behind ? ' ↓' + r.behind : '')}</span></div>`;
+  };
   const sec = (key, title, list, inner) => `<details data-k="${key}"${S.closed.has(key) ? '' : ' open'}><summary>${title}<span class="cnt">${list.length}</span></summary>${inner}</details>`;
   const loc = S.refs.filter(r => r.type === 'branch' && ok(r));
   const rem = S.refs.filter(r => r.type === 'remote' && ok(r));
@@ -975,10 +983,86 @@ function renderSidebar() {
     + sec('remote', 'Remote', rem, Object.keys(byRem).map(k => `<div class="sb-sub">${esc(k)}</div>` + byRem[k].map(item).join('')).join(''))
     + sec('tags', 'Tags', tags, tags.map(item).join(''))
     + sec('stashes', 'Stashes', S.stashes, S.stashes.map(s => `<div class="sb-item stash${S.detail && S.detail.h === s.h ? ' on' : ''}" data-stash="${s.index}" title="${esc(s.msg)}\n${absd(s.t)}\nClick to view, double-click to apply, right-click for more"><span class="nm">${esc(s.msg.replace(/^(WIP on|On) [^:]*: /, ''))}</span><span class="ab">${rel(s.t)}</span></div>`).join(''));
-  ciDecorate('side');
-  jiraSidebar(); // Jira status dots
   side.scrollTop = scroll;
+  renderBranchPanel();
+  ciDecorate('side');
+  jiraSidebar(); // the panel's Jira line
   if (focused) { const i = $('#sbq'); i.focus(); i.setSelectionRange(i.value.length, i.value.length); }
+}
+// ------------------------------------------------------------------ branch panel
+
+/*
+ * Click a branch in the sidebar: its details in a panel beside the sidebar, level with the
+ * branch. Click it again, press Esc or click elsewhere to close. Its pull request comes from here;
+ * the CI and Jira lines are filled by ci.js / jira.js (ciDecorate, jiraSidebar).
+ */
+const BP = (() => {
+  const el = document.createElement('aside');
+  el.id = 'sbpanel';
+  el.hidden = true;
+  document.body.appendChild(el);
+  return el;
+})();
+const panelRef = () => { if (!S.sbPanel) return null; const [kind, ...n] = S.sbPanel.split(':'); return findRef(kind, n.join(':')); };
+function renderBranchPanel() {
+  const r = panelRef();
+  if (!r) { S.sbPanel = null; BP.hidden = true; BP.innerHTML = ''; return; }
+  const kind = r.type === 'remote' ? 'Remote branch' : r.current ? 'Checked out' : 'Local branch';
+  BP.innerHTML = `<div class="sbp-head"><span class="sbp-kind">${kind}</span><button class="ib" data-sbclose title="Close (Esc)">`
+    + '<svg class="ic" viewBox="0 0 16 16"><path d="M4 4l8 8M12 4l-8 8" fill="none" stroke="currentColor" stroke-width="1.6"/></svg></button>'
+    + `<div class="sbp-name" title="${esc(r.name)}">${esc(r.short)}</div></div>` + branchMore(r);
+  BP.hidden = false;
+  placeBranchPanel();
+  ciPanel(r.target); // remote branches' checks are only asked for now (local ones come with the page)
+}
+/** Level with its branch in the sidebar, kept inside the window. */
+function placeBranchPanel() {
+  if (BP.hidden) return;
+  const it = [...document.querySelectorAll('#side .sb-item.open')][0], side = $('#side').getBoundingClientRect();
+  BP.style.left = side.right + 8 + 'px';
+  const want = it ? it.getBoundingClientRect().top - 10 : side.top + 8;
+  BP.style.top = Math.max(side.top + 4, Math.min(want, innerHeight - BP.offsetHeight - 10)) + 'px';
+}
+function closeBranchPanel() {
+  if (!S.sbPanel) return;
+  S.sbPanel = null;
+  renderSidebar();
+}
+BP.addEventListener('click', e => {
+  if (e.target.closest('[data-sbclose]')) return closeBranchPanel();
+  if (e.target.closest('[data-jopen]')) return setTimeout(closeBranchPanel, 0); // the ticket opens in the drawer (jira.js)
+  if (e.target.closest('[data-prcreate]')) { const r = panelRef(); closeBranchPanel(); if (r) openPrDrawer(r); }
+});
+// elsewhere: close (not for its own menus: Move to… and the checks popover)
+document.addEventListener('mousedown', e => {
+  if (!S.sbPanel || e.target.closest('#sbpanel, #ctx, #cipop, #side .sb-item[data-kind="branch"], #side .sb-item[data-kind="remote"]')) return;
+  closeBranchPanel();
+});
+$('#side').addEventListener('scroll', placeBranchPanel);
+addEventListener('resize', placeBranchPanel);
+
+function branchMore(r) {
+  let h = `<div class="sb-more" data-for="${esc(r.type + ':' + r.name)}" data-t="${r.target}">`;
+  if (PR.on && !PR.done) h += sbmRow(PR_IC, 'Pull request', '<span class="sbm-load"><i class="sbm-spin"></i>Loading pull request…</span>');
+  else if (PR.on && PR.github) {
+    const p = prOf(r), onGithub = r.type === 'remote' || (r.upstream && !r.gone), live = p && (p.state === 'open' || p.state === 'draft');
+    const create = !live && onGithub && !(S.state && S.state.readOnly) ? '<button class="sbm-lnk" data-prcreate>Create pull request…</button>' : '';
+    let v;
+    if (p) {
+      const tip = `#${p.number} ${p.state} · ${p.head.ref} → ${p.base.ref}${p.author ? ' · by ' + p.author : ''}\nOpen on GitHub`;
+      const labels = (p.labels || []).map(l => `<span class="sbm-label"${l.color ? ` style="--lc:#${l.color}"` : ''}>${esc(l.name)}</span>`).join('');
+      v = `<a href="${esc(p.url)}" target="_blank" class="sbm-pr" title="${esc(tip)}"><span class="prb ${p.state}">${p.number} · ${esc(p.state)}</span><span class="sbm-t">${esc(p.title)}</span></a>`
+        + `<span class="sbm-sub">into <b>${esc(p.base.ref)}</b>${create ? ' · ' + create : ''}</span>`
+        + (p.reviewers && p.reviewers.length ? `<span class="sbm-sub">Review requested: ${p.reviewers.map(n => `<b>${esc(n)}</b>`).join(', ')}</span>` : '')
+        + (labels ? `<span class="sbm-labels">${labels}</span>` : '');
+    } else v = `<span><span class="mut">No pull request</span>${create ? ' · ' + create : ''}</span>`;
+    h += sbmRow(PR_IC, 'Pull request', v);
+  }
+  return h + '<div class="sbm-ci"></div><div class="sbm-jira"></div></div>';
+}
+/** One line of a branch's details: an icon (its name on hover) and what it says. ci.js and jira.js build theirs alike. */
+function sbmRow(icon, label, v) {
+  return `<div class="sbm-row"><span class="sbm-ic" title="${esc(label)}">${icon}</span><div class="sbm-v">${v}</div></div>`;
 }
 function renderHeader() {
   const st = S.state;
@@ -995,7 +1079,7 @@ const PR = { on: DESKTOP && !!window.pullRequests, prs: {}, github: false, sig: 
 const PR_IC = '<svg class="ic" viewBox="0 0 16 16"><g fill="none" stroke="currentColor" stroke-width="1.4"><circle cx="4" cy="3.5" r="1.6"/><circle cx="4" cy="12.5" r="1.6"/><circle cx="12" cy="12.5" r="1.6"/><path d="M4 5.1v5.8M12 10.9V6.5a2 2 0 0 0-2-2H7.8"/><path d="M9.3 3 7.8 4.5 9.3 6" stroke-linejoin="round"/></g></svg>';
 const prOf = r => PR.prs[`${r.type}:${r.name}`];
 function prBadge(r) {
-  const p = PR.on && (r.type === 'branch' || r.type === 'remote') && prOf(r);
+  const p = PR.on && r.type === 'remote' && prOf(r); // local branches: in their details (click)
   if (!p) return '';
   const tip = `Pull request #${p.number} (${p.state}): ${p.title}\n${p.head.ref} → ${p.base.ref}${p.author ? ' · by ' + p.author : ''}\nClick to open on GitHub`;
   return `<a class="prb ${p.state}" data-pr href="${esc(p.url)}" target="_blank" draggable="false" title="${esc(tip)}">${PR_IC}${p.number}</a>`;
@@ -1015,6 +1099,7 @@ async function loadPrs(fresh) {
     if (r && r.ok) Object.assign(PR, { prs: r.prs, github: r.github });
     else if (r && r.notConnected) Object.assign(PR, { prs: {}, github: false });
     else if (r && !PR.warned) { PR.warned = true; toast(`Pull requests: ${lastLine(r.error)}`); }
+    PR.done = true; // the first answer is in: no more "Loading…"
     renderSidebar();
   })();
   try { await PR.loading; } finally { PR.loading = null; }
@@ -1351,7 +1436,13 @@ $('#side').addEventListener('click', e => {
   if (s) return showStash(s);
   if (e.target.closest('[data-pr]')) return; // the PR badge is a link: it opens on GitHub
   const it = e.target.closest('.sb-item');
-  if (it) jump(it.dataset.t);
+  if (!it) return;
+  jump(it.dataset.t);
+  if (it.dataset.kind === 'branch' || it.dataset.kind === 'remote') { // its panel; click again to close
+    const k = `${it.dataset.kind}:${it.dataset.name}`;
+    S.sbPanel = S.sbPanel === k ? null : k;
+    renderSidebar();
+  }
 });
 const sideRef = e => { const it = e.target.closest('.sb-item'); return it && findRef(it.dataset.kind, it.dataset.name); };
 $('#side').addEventListener('dblclick', e => {
@@ -1428,7 +1519,9 @@ $('#vp').addEventListener('scroll', hideMenu);
 $('#side').addEventListener('scroll', hideMenu);
 $('#side').addEventListener('toggle', e => {
   const k = e.target.dataset && e.target.dataset.k;
-  if (k) e.target.open ? S.closed.delete(k) : S.closed.add(k);
+  if (!k) return;
+  e.target.open ? S.closed.delete(k) : S.closed.add(k);
+  try { localStorage.setItem('gg:sbClosed', JSON.stringify([...S.closed])); } catch { /* storage unavailable */ }
 }, true);
 $('#side').addEventListener('input', e => { if (e.target.id === 'sbq') { S.sbq = e.target.value; renderSidebar(); } });
 let qt = 0;
@@ -1511,6 +1604,7 @@ document.addEventListener('keydown', e => {
   if (msg && e.key === 'Enter' && e.target.id === 'csum') { e.preventDefault(); $('#cdesc').focus(); return; }
   if (e.key === 'Escape') {
     if (!$('#ctx').hidden) { hideMenu(); return; }
+    if (S.sbPanel) { closeBranchPanel(); return; }
     if (isConflictOpen()) { if (inp) e.target.blur(); else closeConflict(); return; } // Esc in a text box only leaves it
     if (!$('#pullMenu').hidden) { $('#pullMenu').hidden = true; return; }
     if (!$('#diff').hidden) return closeDiff();
@@ -1589,7 +1683,7 @@ function showPanel(html) {
   openDrawer();
   render();
 }
-initJira({ S, $, esc, toast, showMenu, rel, avatar, showPanel, updateCommitBox });
+initJira({ S, $, esc, toast, showMenu, rel, avatar, showPanel, updateCommitBox, drawerBtns });
 
 if (S.dw) setDrawerWidth(S.dw);
 if (S.sw) setSideWidth(S.sw);
