@@ -318,7 +318,7 @@ function jiraCard(st) {
     + (j.connected ? '<button class="btn" id="jiOff">Disconnect</button>' : '') + '</div>';
   const conn = j.connected
     ? `<div>Signed in as <b>${esc(j.name)}</b> <span class="mut">${esc(j.email)}</span> on <a class="help" href="${esc(j.site)}" target="_blank" style="color:var(--acc)">${esc(j.site.replace('https://', ''))}</a>.</div>`
-      + '<div class="help">Your open issues show on Home. The API token is stored encrypted by Windows for your user account; Disconnect deletes it '
+      + '<div class="help">Your open issues show on Home, and a repository shows the issue of its checked-out branch. The API token is stored encrypted by Windows for your user account; Disconnect deletes it '
       + '(revoke it on <a href="https://id.atlassian.com/manage-profile/security/api-tokens" target="_blank">id.atlassian.com</a> too if you like).</div>'
     : '<div class="help">Jira Cloud with your Atlassian email and an API token: it sees what you see in Jira, no admin approval needed. '
       + '<a href="https://id.atlassian.com/manage-profile/security/api-tokens" target="_blank">Create an API token</a> (Security → API tokens → <b>Create API token</b>), then paste it here. Stored encrypted by Windows.</div>'
@@ -333,7 +333,15 @@ function jiraCard(st) {
     + `<div class="field"><label for="jiMax">Max length</label><input id="jiMax" type="number" min="0" max="250" value="${p.max}" title="0 = no limit"></div>`
     + `<div class="field"><label for="jiBase">Start from</label><input id="jiBase" value="${esc(p.base)}" spellcheck="false" title="Default base branch (origin/… is used when it exists)"></div></div>`
     + '<div class="irow"><span class="help" style="flex:1">Example: <code class="bn" id="jiPrev"></code></span><button class="btn" id="jiSave">Save</button></div></div></details>';
-  return `<div class="icard">${head}${conn}${prefs}<div class="err" id="jiErr">${esc(IN.jiraError || '')}</div></div>`;
+  // After Push: move the pushed branch's issue (a transition or status name; empty = off)
+  const statuses = [...new Set((ISS.list || []).map(i => i.status).filter(Boolean))];
+  const push = '<details id="jiPush"' + (IN.jiraPushOpen || p.afterPush ? ' open' : '') + '><summary>After Push: move the issue'
+    + (p.afterPush ? ` <span class="mut">to ${esc(p.afterPush)}</span>` : ' <span class="mut">(off)</span>') + '</summary><div class="dbody" style="padding:0">'
+    + '<div class="help">After a successful Push of a branch that names an issue (e.g. <code class="bn">feature/CPQ-571-…</code>), move that issue in Jira. '
+    + 'Enter a transition or a status name as your workflow calls it; leave empty to turn it off.</div>'
+    + `<div class="irow"><input id="jiAfter" list="jiAfterList" value="${esc(p.afterPush)}" placeholder="None (off), e.g. Code Review" spellcheck="false">`
+    + `<datalist id="jiAfterList">${statuses.map(s => `<option value="${esc(s)}">`).join('')}</datalist><button class="btn" id="jiPushSave">Save</button></div></div></details>`;
+  return `<div class="icard">${head}${conn}${prefs}${push}<div class="err" id="jiErr">${esc(IN.jiraError || '')}</div></div>`;
 }
 function bindJiraCard(st) {
   IN.jiraError = '';
@@ -371,6 +379,16 @@ function bindJiraCard(st) {
     const r = await api.jiraPrefs({ template: $('jiTpl').value, max: parseInt($('jiMax').value, 10) || 0, base: $('jiBase').value });
     if (r && r.ok) { toast('Saved'); err(''); } else err((r && r.error) || 'Could not save.');
   });
+  if ($('jiPush')) $('jiPush').addEventListener('toggle', e => { IN.jiraPushOpen = e.target.open; });
+  on('jiPushSave', async () => {
+    const r = await api.jiraPrefs({ afterPush: $('jiAfter').value });
+    if (!r || !r.ok) return err((r && r.error) || 'Could not save.');
+    const to = r.status.jiraPrefs.afterPush;
+    toast(to ? `After Push, issues move to ${to}` : 'After Push: off');
+    err('');
+    renderIntegrations(r.status);
+  });
+  if ($('jiAfter')) $('jiAfter').addEventListener('keydown', e => { if (e.key === 'Enter') $('jiPushSave').click(); });
 }
 
 api.onGithubDeviceDone(async r => {

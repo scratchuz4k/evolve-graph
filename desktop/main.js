@@ -623,6 +623,7 @@ function jiraPrefs() {
     fetch: p.fetch !== false,
     repoByProject: p.repoByProject && typeof p.repoByProject === 'object' ? p.repoByProject : {},
     board: Number.isInteger(p.board) ? p.board : null, // the Jira view's board
+    afterPush: typeof p.afterPush === 'string' ? p.afterPush : '', // transition / status name, '' = off
   };
 }
 function jiraCreds() {
@@ -665,6 +666,7 @@ ipcMain.handle('int:jira:prefs', (e, p = {}) => {
   if (p.max !== undefined) cur.max = Math.max(0, Math.min(250, parseInt(p.max, 10) || 0));
   if (typeof p.base === 'string' && p.base.trim()) cur.base = p.base.trim().slice(0, 200);
   if (typeof p.fetch === 'boolean') cur.fetch = p.fetch;
+  if (typeof p.afterPush === 'string') cur.afterPush = p.afterPush.trim().slice(0, 100);
   state.jiraPrefs = cur;
   saveState();
   return { ok: true, status: integrationsStatus() };
@@ -916,6 +918,78 @@ ipcMain.handle('int:github:pulls', async (e, fresh) => {
     return { ok: false, error: err.message };
   }
 });
+// ------------------------------------------------------------------ Jira in repository views
+
+/*
+ * A repository view shows the checked-out branch's issue (card + full ticket), a status dot on
+ * each local branch with an issue key, and moves issues (Move to…, and after a push when
+ * jiraPrefs.afterPush is set). Only repository views call these. Answers are cached a minute.
+ */
+const repoIssueCache = new Map(); // site + key -> {at, issue | null}: statuses and summaries
+const repoDetailCache = new Map(); // site + key -> {at, issue}: the full ticket
+function repoJiraChanged(creds, key) {
+  repoIssueCache.delete(creds.site + ' ' + key);
+  repoDetailCache.delete(creds.site + ' ' + key);
+  issueCache = null; backlogCache.clear(); // Home's lists show the status too
+}
+const repoJira = (e, fn) => {
+  if (!senderRepo(e)) return null;
+  const creds = jiraCreds();
+  if (!creds) return { ok: false, notConnected: true };
+  return fn(creds).catch(err => ({ ok: false, error: err.message }));
+};
+const validKey = k => typeof k === 'string' && /^[A-Z][A-Z0-9_]*-\d+$/.test(k);
+
+ipcMain.handle('jira:repo:info', e => {
+  if (!senderRepo(e)) return null;
+  const creds = jiraCreds();
+  return { connected: !!creds, site: creds ? creds.site : '', afterPush: jiraPrefs().afterPush };
+});
+/** Branch names → {keys: {branch: KEY}, issues: {KEY: issue}}: one JQL search for the keys not cached. */
+ipcMain.handle('jira:repo:statuses', (e, branches, fresh) => repoJira(e, async creds => {
+  const keys = {};
+  for (const b of (Array.isArray(branches) ? branches : []).slice(0, 1000)) {
+    const k = typeof b === 'string' && jira.keyFromBranch(b);
+    if (k) keys[b] = k;
+  }
+  const all = [...new Set(Object.values(keys))], now = Date.now(), id = k => creds.site + ' ' + k;
+  const stale = all.filter(k => fresh || !repoIssueCache.has(id(k)) || now - repoIssueCache.get(id(k)).at > 60000);
+  if (stale.length) {
+    const got = await jira.issueStatuses(creds, stale);
+    for (const k of stale) repoIssueCache.set(id(k), { at: now, issue: got[k] || null });
+  }
+  const issues = {};
+  for (const k of all) { const c = repoIssueCache.get(id(k)); if (c && c.issue) issues[k] = c.issue; }
+  return { ok: true, keys, issues, site: creds.site };
+}));
+/** The full ticket (same as Home's ticket drawer). */
+ipcMain.handle('jira:repo:issue', (e, key, fresh) => repoJira(e, async creds => {
+  if (!validKey(key)) return { ok: false, error: 'Not an issue key.' };
+  const id = creds.site + ' ' + key, c = repoDetailCache.get(id);
+  if (!fresh && c && Date.now() - c.at < 60000) return { ok: true, issue: c.issue };
+  const issue = await jira.issueDetail(creds, key);
+  repoDetailCache.set(id, { at: Date.now(), issue });
+  repoIssueCache.set(id, { at: Date.now(), issue });
+  return { ok: true, issue };
+}));
+ipcMain.handle('jira:repo:transitions', (e, key) => repoJira(e, async creds => {
+  if (!validKey(key)) return { ok: false, error: 'Not an issue key.' };
+  return { ok: true, transitions: await jira.transitions(creds, key) };
+}));
+ipcMain.handle('jira:repo:transition', (e, key, transitionId) => repoJira(e, async creds => {
+  if (!validKey(key)) return { ok: false, error: 'Not an issue key.' };
+  await jira.transition(creds, key, String(transitionId));
+  repoJiraChanged(creds, key);
+  return { ok: true };
+}));
+/** After a successful push of `branch`: move its issue as set in Integrations (off when empty). */
+ipcMain.handle('jira:repo:afterPush', (e, branch) => repoJira(e, async creds => {
+  const to = jiraPrefs().afterPush, key = typeof branch === 'string' && jira.keyFromBranch(branch);
+  if (!to || !key) return { ok: true, skipped: true };
+  const r = await jira.moveIssueTo(creds, key, to);
+  if (r.moved) repoJiraChanged(creds, key);
+  return { ok: true, key, ...r };
+}));
 
 // ------------------------------------------------------------------ clone
 
@@ -1117,7 +1191,7 @@ async function smokeRun(W) {
   await shot('home-ticket-bottom.png');
   await wc.executeJavaScript(`closeDialog(); openClone().then(() => true)`);
   await shot('home-clone.png');
-  await wc.executeJavaScript(`closeDialog(); openIntegrations(null, 'jira').then(() => { document.getElementById('jiPrefs').open = true; return true; })`);
+  await wc.executeJavaScript(`closeDialog(); openIntegrations(null, 'jira').then(() => { document.getElementById('jiPrefs').open = true; document.getElementById('jiPush').open = true; return true; })`);
   await shot('home-integrations.png');
   await wc.executeJavaScript(`closeDialog(); ISS.list = null; ISS.connected = null; GH.list = null; GH.connected = null; setView(window.__view); loadIssues(); true`);
   lines.push(`SMOKE GITHUB VIEW rows=${gh.rows} open=${gh.open} clone=${gh.clone}`);
@@ -1167,6 +1241,40 @@ async function smokeRun(W) {
         if (!pg.sgrip) pg.drawer += ' SIDEBAR-GRIP-MISPLACED';
         return pg;
       })()`);
+    // Jira in the repository view, for real (connected Jira, a checked-out branch naming an issue
+    // Jira knows): only reported, since it depends on your Jira; GG_SMOKE_SHOT adds screenshots
+    const jv = await R.view.webContents.executeJavaScript(`(async () => {
+      const wait = ms => new Promise(r => setTimeout(r, ms)), q = s => document.querySelector(s);
+      for (let i = 0; i < 60 && q('#jpill') && q('#jpill').hidden && !q('#side .jdot'); i++) await wait(100);
+      const pill = q('#jpill') && !q('#jpill').hidden ? q('#jpill').innerText.replace(/\\s+/g, ' ') : '';
+      const dots = [...document.querySelectorAll('#side .jdot')].map(d => d.title.split('\\n')[0]);
+      let card = false, prefill = '';
+      if (pill && q('#rows .row.wip')) {
+        q('#rows .row.wip').click(); await wait(1200);
+        card = !!q('#jcard.jcard'); prefill = q('#csum') ? q('#csum').value : '';
+      }
+      return { pill, dots, card, prefill };
+    })()`);
+    lines.push(`SMOKE JIRA REPO pill=${jv.pill || '-'} dots=${jv.dots.join(', ') || '-'} card=${jv.card} prefill="${jv.prefill}"`);
+    if (jv.pill) {
+      // After Push, the whole way through Jira but without moving anything: "move it to" its own status
+      const [key, ...st] = jv.pill.split(' '), keep = state.jiraPrefs;
+      state.jiraPrefs = { ...jiraPrefs(), afterPush: st.join(' ') };
+      const ap = await R.view.webContents.executeJavaScript(`window.jiraApi.afterPush(${JSON.stringify('feature/' + key + '-smoke')})`);
+      state.jiraPrefs = keep;
+      lines.push(`SMOKE JIRA AFTER PUSH ${ap && ap.ok && ap.moved === false ? 'OK' : 'FAIL'} ${ap && (ap.reason || ap.error)}`);
+    }
+    if (process.env.GG_SMOKE_SHOT && jv.pill) {
+      const step = async (js, name, ms = 1500) => {
+        await R.view.webContents.executeJavaScript(js);
+        await sleep(ms);
+        await saveShot(R.view.webContents, `jira-${SMOKE.indexOf(p)}-${name}.png`, lines);
+      };
+      await step('true', 'card', 100);
+      await step(`document.querySelector('#jcard [data-jmove]').click(); true`, 'move-menu');
+      await step(`document.querySelector('#ctx').hidden = true; document.querySelector('#jpill').click(); true`, 'ticket', 2500);
+      await R.view.webContents.executeJavaScript(`document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true })); true`);
+    }
     if (process.env.GG_SMOKE_SHOT) {
       // GG_SMOKE_SHOT=dir: screenshot of the drawer on a merge commit (or the first commit), list then tree view
       for (const tree of [false, true]) {

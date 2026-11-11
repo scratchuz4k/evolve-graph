@@ -1,6 +1,7 @@
 import { layout } from './layout.js';
 import { parseConflicts, choose, buildResult } from './conflict.js';
 import { ciInit, ciWatch, ciDecorate } from './ci.js';
+import { initJira, jiraRefresh, jiraSidebar, jiraCard, jiraPrefill, jiraOnlyPrefix, jiraAfterPush } from './jira.js';
 
 const ROW = 28, LANE = 16, PAD = 14, PAGE = 1500;
 const DESKTOP = !!(window.gitGraph && window.gitGraph.desktop); // running inside the Electron shell
@@ -403,6 +404,7 @@ function wipHtml(d) {
   const tools = ro || d.op || d.conflicts.length ? '' : '<div class="wtools"><button class="btn sm" data-wip="stash" title="Save all changes in a stash and clean the working tree">Stash</button>'
     + '<button class="btn sm dangerous" data-wip="discard" title="Throw away all uncommitted changes">Discard all…</button></div>';
   return drawerHead('Working tree') + `<div class="dsec"><div class="whead"><div><div class="dsubj">Uncommitted changes</div><div class="mut">on ${esc(d.branch || 'detached HEAD')}${d.head ? ' · HEAD ' + d.head.slice(0, 7) : ''}</div></div>${tools}</div></div>`
+    + jiraCard() // the branch's Jira issue, if any
     + opBar(d)
     + sec('Unstaged', d.unstaged, 'unstaged', 'Stage all')
     + sec('Staged', d.staged, 'staged', 'Unstage all')
@@ -451,11 +453,11 @@ function updateCommitBox() {
   if (finishing) {
     // finishing a merge may need no staged changes at all (e.g. conflicts resolved as "ours")
     go.textContent = blocked ? 'Resolve conflicts to commit' : `Commit ${d.op}${hooks}`;
-    go.disabled = !!S.busy || !!blocked || !dr.summary.trim();
+    go.disabled = !!S.busy || !!blocked || !dr.summary.trim() || jiraOnlyPrefix(dr);
   } else {
     go.textContent = (dr.amend ? (n ? `Amend last commit with ${n} file${n == 1 ? '' : 's'}` : 'Amend last commit message')
       : n ? `Commit ${n} file${n == 1 ? '' : 's'}` : 'Stage files to commit') + (n || dr.amend ? hooks : '');
-    go.disabled = !!S.busy || !dr.summary.trim() || (!dr.amend && !n);
+    go.disabled = !!S.busy || !dr.summary.trim() || jiraOnlyPrefix(dr) || (!dr.amend && !n);
   }
   const c = $('#ccount');
   c.textContent = len ? len : '';
@@ -479,6 +481,7 @@ async function showDetail(h) {
     }
   }
   if (d.wip && d.op) S.draft.amend = false;
+  jiraPrefill(d); // "CPQ-571: " on the issue's branch
   S.detail = d;
   // re-rendering must not steal the cursor from the commit message being typed
   const a = document.activeElement, keep = a && (a.id === 'csum' || a.id === 'cdesc') ? [a.id, a.selectionStart, a.selectionEnd] : null;
@@ -542,6 +545,7 @@ async function autoFetchTick() {
 }
 const doPull = () => runAction('pull', 'Pull', () => post('/api/pull', { mode: S.pullMode }));
 const doPush = async () => {
+  const branch = S.state && S.state.branch;
   let pushed = false;
   await runAction('push', 'Push', async () => {
     let r = await post('/api/push');
@@ -550,6 +554,7 @@ const doPush = async () => {
       r = await post('/api/push', { setUpstream: true });
     }
     pushed = true;
+    jiraAfterPush(branch); // Integrations → Jira → After Push (off by default); says what it did
     return r;
   });
   if (pushed) offerPr();
@@ -557,7 +562,7 @@ const doPush = async () => {
 function doCommit() {
   const dr = S.draft, d = S.detail;
   const finishing = d && (d.op === 'merge' || d.op === 'cherry-pick');
-  if (!d || !d.wip || !dr.summary.trim() || (!dr.amend && !d.staged.length && !finishing)) return;
+  if (!d || !d.wip || !dr.summary.trim() || jiraOnlyPrefix(dr) || (!dr.amend && !d.staged.length && !finishing)) return;
   if (finishing && d.conflicts.length) return;
   const message = dr.summary.trim() + (dr.desc.trim() ? '\n\n' + dr.desc.trim() : '');
   return runAction('commit', dr.amend ? 'Amend' : 'Commit', async () => {
@@ -574,7 +579,8 @@ const doStage = (body, un) => runAction('stage', un ? 'Unstage' : 'Stage', async
 function setAmend(on) {
   const dr = S.draft, last = (S.detail && S.detail.lastMessage) || '';
   const nl = last.indexOf('\n'), sum = nl < 0 ? last : last.slice(0, nl), desc = nl < 0 ? '' : last.slice(nl + 1).trim();
-  if (on && !dr.summary.trim() && !dr.desc.trim()) { dr.summary = sum; dr.desc = desc; } // start from the old message
+  const blank = (!dr.summary.trim() || jiraOnlyPrefix(dr)) && !dr.desc.trim();
+  if (on && blank) { dr.summary = sum; dr.desc = desc; } // start from the old message
   else if (!on && dr.summary === sum && dr.desc === desc) { dr.summary = ''; dr.desc = ''; }
   dr.amend = on;
   $('#csum').value = dr.summary;
@@ -997,6 +1003,7 @@ function renderSidebar() {
     + sec('tags', 'Tags', tags, tags.map(item).join(''))
     + sec('stashes', 'Stashes', S.stashes, S.stashes.map(s => `<div class="sb-item stash${S.detail && S.detail.h === s.h ? ' on' : ''}" data-stash="${s.index}" title="${esc(s.msg)}\n${absd(s.t)}\nClick to view, double-click to apply, right-click for more"><span class="nm">${esc(s.msg.replace(/^(WIP on|On) [^:]*: /, ''))}</span><span class="ab">${rel(s.t)}</span></div>`).join(''));
   ciDecorate('side');
+  jiraSidebar(); // Jira status dots
   side.scrollTop = scroll;
   if (focused) { const i = $('#sbq'); i.focus(); i.setSelectionRange(i.value.length, i.value.length); }
 }
@@ -1208,6 +1215,7 @@ async function load(first) {
     ciWatch(S.refs, S.commits); // GitHub checks for the newest commits and the branch tips
     if (DESKTOP && window.gitGraph.report) window.gitGraph.report({ branch: st.branch, op: st.op }); // tab bar
     loadPrs(); // badges: only asks GitHub when the branches changed or a minute passed
+    jiraRefresh();
     if (first) {
       const hi = S.idx.get(st.dirty ? 'WIP' : st.head);
       render();
@@ -1556,6 +1564,18 @@ $('#install').addEventListener('click', async () => {
   $('#install').hidden = true;
 });
 addEventListener('appinstalled', () => { $('#install').hidden = true; toast('Installed. Find evolve-graph in your Start menu.'); });
+
+// Something else in the drawer (the Jira ticket): no commit selected meanwhile.
+function showPanel(html) {
+  S.dtok++; S.sel = null; S.detail = null;
+  closeDiff();
+  if (isConflictOpen()) closeConflict();
+  $('#detail').innerHTML = html;
+  $('#detail').scrollTop = 0;
+  openDrawer();
+  render();
+}
+initJira({ S, $, esc, toast, showMenu, rel, avatar, showPanel, updateCommitBox });
 
 if (S.dw) setDrawerWidth(S.dw);
 if (S.sw) setSideWidth(S.sw);
