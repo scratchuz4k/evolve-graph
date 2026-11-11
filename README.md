@@ -122,8 +122,8 @@ npm run shortcut     # adds "git-graph" to the Start menu (remove: scripts\insta
 - Click a card to open the repository (middle-click: in a new window). The **⌂** button in the
   repository header or **Ctrl+H** goes back to Home.
 - **Add repository…** puts a repo on Home; opening one with Ctrl+O adds it too. **⋯** on a card:
-  Open, Open in new window, Show in Explorer, Remove from Home (the files stay). Drag cards to
-  reorder; **/** filters by name, path or branch.
+  Open, Open in new window, Open in VS Code, Open in terminal, Show in Explorer, Remove from Home
+  (the files stay). Drag cards to reorder; **/** filters by name, path or branch.
 - Home refreshes itself when you come back to it and every minute while it's focused (each
   repository also auto-fetches every 5 minutes while open).
 - Card status comes from one-shot `server.py --status` runs (one process per WSL distro / one on
@@ -200,6 +200,31 @@ npm run shortcut     # adds "git-graph" to the Start menu (remove: scripts\insta
   variables: it's never on a command line or written into the new repo. Later fetch/push use
   your normal git credentials (Git Credential Manager) as before.
 
+**Open in VS Code / terminal**
+- Repository header: buttons for **Open in VS Code** (Ctrl+Shift+E), **Open in terminal**
+  (Ctrl+Shift+T) and **Show in Explorer**; the same in the **Open** menu and on Home cards (⋯ or
+  right-click).
+- Right-click a file in the commit drawer or the working tree panel: **Open in VS Code** (the
+  repository's window, at that file) or **Show in Explorer**. Right-click a line in the diff view:
+  **Open in VS Code at line N** (`--goto file:N`; a deleted line goes to the line after it). Files
+  that aren't in the working tree (deleted, or only in an old commit) have both disabled.
+- WSL repositories open with the Remote - WSL form, `code --remote wsl+<distro> /linux/path`, and
+  a Windows Terminal tab in that distro, `wt.exe -d <path> wsl.exe -d <distro> --cd /linux/path`.
+  Windows repositories: `code D:\…` and a Windows Terminal tab with its Windows PowerShell profile
+  (`-p`, since the default profile may be a WSL one that starts in `~`).
+- **Open → Editor**: VS Code (`code`, default), Cursor, VS Code Insiders, Windsurf, or **Other…**
+  (pick any editor program). **Open → Terminal**: Windows Terminal (default), Command Prompt or
+  PowerShell, as a console window; WSL repositories get `wsl.exe` in it either way. Without
+  Windows Terminal it falls back to the console window. Both remembered (`openIn` in
+  `state.json`).
+- An editor that isn't found says so (with how to put `code` on PATH). The usual install folders
+  are also looked in, for when the app started before the editor was installed.
+- Everything is started from the main process with argument arrays, never a shell command line:
+  `code.cmd` is read and its `Code.exe` + `cli.js` run directly; console windows come from
+  `cmd.exe /c start` with a fixed command line and the folder as the working directory (or, for
+  WSL, in environment variables). Pages send only a path relative to their repository; it's
+  checked to stay inside it.
+
 **Opening repositories**
 - Each opened repository gets its own server, started next to the files:
   `\\wsl.localhost\<distro>\…` → `wsl.exe -d <distro> -- python3 server.py`, a drive path like
@@ -253,7 +278,7 @@ installed window still needs the server running; the Electron app doesn't.
 npm test             # both suites
 npm run test:py      # API tests against throwaway repos, in WSL
 npm run test:py:win  # the same tests with Windows Python + Git for Windows
-npm run test:js      # graph layout, conflict parser, GitHub sign-in (faked network) tests
+npm run test:js      # graph layout, conflict parser, GitHub sign-in (faked network), open-in command lines
 ```
 
 ## Layout
@@ -266,6 +291,7 @@ web/style.css      styles, dark default + light via prefers-color-scheme
 web/app.js         UI: virtualized commit list, sidebar, commit drawer, diff view, search
 web/layout.js      lane algorithm (pure function, unit tested)
 web/conflict.js    conflict-marker parser for the conflict editor (unit tested)
+web/openin.js      desktop only: Open in VS Code / terminal / Explorer buttons and file menus
 web/sw.js          service worker for the browser install (not used in Electron)
 web/manifest.webmanifest, web/icon*.{svg,png}
 desktop/main.js    Electron main: windows, Home, repo views (one server each), status runs, menu
@@ -273,11 +299,13 @@ desktop/preload.js window.gitGraph (all pages) and window.homeApi (Home only) br
 desktop/home.*     Home: views (repository cards, Jira issues + Start work, GitHub repositories), add / remove / reorder, Integrations, Clone
 desktop/github.js  GitHub: device-flow sign-in, git's login, who am I, list repositories (main process only)
 desktop/jira.js    Jira Cloud: who am I, my open issues, branch names from a template (main process only)
+desktop/open.js    Open in VS Code / terminal command lines for WSL and Windows repos (pure, unit tested)
+desktop/launch.js  runs them: IPC open:*, the Open menu, editor + terminal settings (main process only)
 desktop/start.*    welcome / loading / error screen
 desktop/build/icon.ico
 desktop/scripts/install-shortcut.ps1
 scripts/make_icons.py   renders PNG + ICO icons (npm run icons)
-tests/             test_server.py (unittest); layout, conflict, github, jira .test.js (node:test)
+tests/             test_server.py (unittest); layout, conflict, github, jira, open .test.js (node:test)
 ```
 
 ## API
@@ -343,4 +371,4 @@ POSTs need the header `X-Git-Graph: 1`, return `{ok, output}`, or `{error}` with
 - Side-by-side diff
 - Compare two commits
 - More actions: delete remote branch, checkout / cherry-pick / revert a commit, stage hunks
-- Open a file or the repo in VS Code / a terminal; file history and blame
+- File history and blame

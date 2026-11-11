@@ -9,6 +9,9 @@ contextBridge.exposeInMainWorld('gitGraph', {
   openRecent: p => ipcRenderer.invoke('gg:openRecent', p),
   restartServer: () => ipcRenderer.invoke('gg:restartServer'),
   report: info => ipcRenderer.send('gg:report', info),
+  // Open in VS Code / terminal / Explorer: this repository, or a file in it (path as git reports it)
+  openIn: (what, rel, line) => ipcRenderer.invoke('open:repo', what, rel, line),
+  openInfo: rels => ipcRenderer.invoke('open:info', rels),
 });
 
 // Home screen only (main.js refuses these from repo pages)
@@ -21,6 +24,7 @@ contextBridge.exposeInMainWorld('homeApi', {
   remove: p => ipcRenderer.invoke('home:remove', p),
   reveal: p => ipcRenderer.invoke('home:reveal', p),
   move: (p, to) => ipcRenderer.invoke('home:move', p, to),
+  openIn: (p, what) => ipcRenderer.invoke('open:home', p, what),
   onRefresh: cb => ipcRenderer.on('home:refresh', () => cb()),
   // integrations: the GitHub token goes in once (connect) and never comes back out
   integrations: () => ipcRenderer.invoke('int:status'),

@@ -2,7 +2,7 @@
 // (the page then shows how to start it). Network first, so UI edits are never stale;
 // the cache is only an offline fallback. /api/ is never cached.
 const CACHE = 'git-graph-v2';
-const SHELL = ['/', '/style.css', '/app.js', '/layout.js', '/conflict.js', '/manifest.webmanifest', '/icon.svg', '/icon-192.png'];
+const SHELL = ['/', '/style.css', '/app.js', '/layout.js', '/conflict.js', '/openin.js', '/manifest.webmanifest', '/icon.svg', '/icon-192.png'];
 
 self.addEventListener('install', e => {
   e.waitUntil(caches.open(CACHE).then(c => c.addAll(SHELL)).then(() => self.skipWaiting()));

@@ -1,5 +1,6 @@
 import { layout } from './layout.js';
 import { parseConflicts, choose, buildResult } from './conflict.js';
+import { initOpenIn } from './openin.js';
 
 const ROW = 28, LANE = 16, PAD = 14, PAGE = 1500;
 const DESKTOP = !!(window.gitGraph && window.gitGraph.desktop); // running inside the Electron shell
@@ -1377,6 +1378,7 @@ if (DESKTOP) {
     $('#home').hidden = false;
     $('#home').addEventListener('click', () => window.gitGraph.home());
   }
+  initOpenIn({ S, $, showMenu }); // Open in VS Code / terminal / Explorer
 } else if ('serviceWorker' in navigator) navigator.serviceWorker.register('/sw.js').catch(() => {});
 let installPrompt = null;
 addEventListener('beforeinstallprompt', e => {
