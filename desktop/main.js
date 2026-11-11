@@ -925,7 +925,7 @@ async function smokeRun(W) {
     const rich = document.querySelector('#tdDesc .rich').innerHTML;
     const safe = !/<script|<img|onerror|javascript:/i.test(rich) && rich.includes('href="https://example.atlassian.net/browse/CPQ-500"') && !window.__xss;
     const meta = document.querySelectorAll('#tdMeta .tmi, #tdHead > span').length, buttons = document.querySelectorAll('.jt .igo, .jt .c-go').length;
-    return { branch: document.getElementById('swName') && document.getElementById('swName').value, repos: document.querySelectorAll('input[name=swRepo]').length,
+    return { branch: document.getElementById('swName') && document.getElementById('swName').value, repos: document.querySelectorAll('#swRepo option').length,
       existing: document.querySelectorAll('#swExisting .xrow').length, bases: document.querySelectorAll('#swBases option').length, error: SW && SW.branches && SW.branches.error,
       safe, meta, buttons, rich: safe ? '' : rich + ' xss=' + window.__xss };
   })()`);

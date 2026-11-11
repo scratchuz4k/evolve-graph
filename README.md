@@ -170,9 +170,10 @@ npm run shortcut     # adds "git-graph" to the Start menu (remove: scripts\insta
   reporter, type, sprint, parent, labels, components, fix versions, created / updated; the
   description; sub-tasks and linked issues (click one to open it); the latest 10 comments.
   Description and comments are Jira's HTML cut down to plain formatting (no scripts, images,
-  styles or attributes; tags that could load anything are renamed before parsing). Its
-  **Branch** section is Start work:
-  - pick the Home repository (remembers the last one per Jira project).
+  styles or attributes; tags that could load anything are renamed before parsing). Pinned at
+  the bottom, next to the buttons, the branch panel (Start work):
+  - **Repository** dropdown, each with what's checked out there (remembers the last one per Jira
+    project).
   - **Branches for KEY**: the repository's branches whose name has the issue key (local and
     remote, newest first, which one is checked out), each with **Check out** (a branch only on
     origin is checked out tracking it).

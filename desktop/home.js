@@ -860,30 +860,32 @@ function issueBranches() {
 }
 function renderStart() {
   const w = SW, i = w.issue;
+  // repository: a dropdown, each option with what's checked out there
   const pick = w.repos.length
-    ? '<div class="rpick">' + w.repos.map(r => {
+    ? '<select id="swRepo" title="Repository">' + w.repos.map(r => {
       const s = status.get(r.path), br = s && s.ok ? s.branch || 'detached' : '';
-      return `<label><input type="radio" name="swRepo" value="${esc(r.path)}"${r.path === w.repo ? ' checked' : ''}><b>${esc(r.title)}</b>`
-        + `${SIDE[r.side] ? `<span class="side">${SIDE[r.side]}</span>` : ''}<span class="rb" title="Checked out now">${br ? '⑂ ' + esc(br) : ''}</span></label>`;
-    }).join('') + '</div>'
-    : '<div class="icard">No repositories on Home yet. Add or clone one first.</div>';
+      return `<option value="${esc(r.path)}"${r.path === w.repo ? ' selected' : ''}>${esc(r.title)}${SIDE[r.side] ? ` (${SIDE[r.side]})` : ''}${br ? ` · ${esc(br)}` : ''}</option>`;
+    }).join('') + '</select>'
+    : '<span class="err">No repositories on Home yet: add or clone one first.</span>';
   openDialog(`<div class="dhead">${typeIcon(i)}`
     + `<a class="tkey" href="${esc(i.url)}" target="_blank" title="Open in Jira">${esc(i.key)} ↗</a><span class="thead" id="tdHead"></span><span class="sp" style="flex:1"></span>`
     + '<button class="dx" data-close title="Close (Esc)">×</button></div><div class="dbody">'
     + `<h3 class="tsum">${esc(i.summary)}</h3>`
     + '<div class="tline" id="tdMeta"></div><div id="tdDesc"></div>'
-    + '<div class="tsec tbranch"><h4>Branch</h4>'
-    + `<div class="field"><label>Repository</label>${pick}</div>`
-    + `<div class="field"><label>Branches for ${esc(i.key)}</label><div id="swExisting"></div></div>`
-    + '<div class="field"><label>New branch</label><div class="two" style="grid-template-columns:1fr 200px">'
-    + `<input id="swName" value="${esc(w.branch)}" spellcheck="false" title="Branch name (from your template in Integrations → Jira)">`
-    + `<input id="swBase" list="swBases" value="${esc(w.base)}" spellcheck="false" placeholder="Start from…" title="Branch to start from: pick one of the repository's branches"></div>`
-    + '<datalist id="swBases"></datalist></div>'
-    + `<label class="chk"><input type="checkbox" id="swFetch"${w.fetch ? ' checked' : ''}><span>Fetch first, so it starts from the newest commit</span></label>`
-    + '<div class="help" id="swNote"></div><div class="err" id="swErr"></div></div>'
     + '<div id="tdBody"></div></div>'
-    + '<div class="dfoot"><span class="help">Nothing is changed in Jira.</span><span class="sp"></span>'
-    + '<button class="btn" data-close>Close</button><button class="btn primary" id="swGo">Create branch &amp; open</button></div>', 'ticket');
+    // the branch: pinned at the bottom, next to the buttons
+    + '<div class="tfoot">'
+    + `<div class="trow"><span class="tlab">Repository</span>${pick}</div>`
+    + `<div class="trow trow-top"><span class="tlab">Branches</span><div id="swExisting"></div></div>`
+    + '<div class="trow"><span class="tlab">New branch</span>'
+    + `<input id="swName" value="${esc(w.branch)}" spellcheck="false" title="Branch name (from your template in Integrations → Jira)">`
+    + '<span class="mut">from</span>'
+    + `<input id="swBase" list="swBases" value="${esc(w.base)}" spellcheck="false" placeholder="Start from…" title="Branch to start from: pick one of the repository's branches">`
+    + `<label class="chk" title="Fetch first, so it starts from the newest commit"><input type="checkbox" id="swFetch"${w.fetch ? ' checked' : ''}><span>Fetch</span></label>`
+    + '<datalist id="swBases"></datalist></div>'
+    + '<div class="tnote"><span class="help" id="swNote"></span><span class="err" id="swErr"></span></div>'
+    + '<div class="tbtns"><span class="help">Nothing is changed in Jira.</span><span class="sp"></span>'
+    + '<button class="btn" data-close>Close</button><button class="btn primary" id="swGo">Create branch &amp; open</button></div></div>', 'ticket');
   $('tdBody').addEventListener('click', openRef);
   $('tdDesc').addEventListener('click', openRef);
   $('tdMeta').addEventListener('click', openRef);
@@ -891,7 +893,7 @@ function renderStart() {
   $('swName').addEventListener('input', e => { w.branch = e.target.value; w.nameEdited = true; updateStart(); });
   $('swBase').addEventListener('input', e => { w.base = e.target.value; updateStart(); });
   $('swFetch').addEventListener('change', e => { w.fetch = e.target.checked; });
-  document.querySelectorAll('input[name="swRepo"]').forEach(r => r.addEventListener('change', e => { w.repo = e.target.value; loadBranches(); }));
+  if ($('swRepo')) $('swRepo').addEventListener('change', e => { w.repo = e.target.value; loadBranches(); });
   $('swGo').addEventListener('click', () => runStart());
   $('swName').addEventListener('keydown', e => { if (e.key === 'Enter') runStart(); });
   $('swExisting').addEventListener('click', e => { const b = e.target.closest('[data-co]'); if (b) runStart(b.dataset.co, true); });
@@ -907,14 +909,14 @@ function renderBranches() {
   else {
     const list = issueBranches();
     box.innerHTML = list.length
-      ? '<div class="rpick">' + list.map(x => {
+      ? '<div class="xlist">' + list.map(x => {
         const cur = b.current === x.name;
         return `<div class="xrow"><span class="xname" title="${esc(x.name)}">⑂ ${esc(x.name)}</span>`
           + (x.local ? '<span class="tag">local</span>' : '') + x.remotes.map(r => `<span class="tag">${esc(r)}</span>`).join('')
           + (cur ? '<span class="tag on">checked out</span>' : '') + `<span class="mut xt">${rel(x.t)}</span>`
           + `<button class="btn${cur ? '' : ' primary'} xgo" data-co="${esc(x.name)}">${cur ? 'Open' : 'Check out'}</button></div>`;
       }).join('') + '</div>'
-      : `<div class="help">None in ${esc(title)} yet: create one below.</div>`;
+      : `<div class="help">None for ${esc(SW.issue.key)} in ${esc(title)} yet: create one below.</div>`;
     // the suggested name is taken: suggest the next free one (name-2, name-3…) so New branch creates a new one
     if (!w.nameEdited) {
       const taken = new Set([...b.local.map(x => x.name), ...b.remote.map(x => x.name.slice(x.name.indexOf('/') + 1))]);
@@ -942,11 +944,11 @@ function updateStart() {
   if (exists) note = `<span class="ok">${esc(name)} already exists:</span> it's checked out instead of created.`;
   else if (base && !known) note = `<span class="warn">⚠ No branch "${esc(base)}" in this repository.</span> Pick one from the list.`;
   else if (viaRemote) note = `Starts from <code class="bn">${esc(b.remote_name)}/${esc(base)}</code>, the newest copy of ${esc(base)}.`;
-  if (s && s.ok && s.dirty) note += `${note ? '<br>' : ''}⚠ ${s.dirty} uncommitted file${s.dirty == 1 ? '' : 's'} there come along (git refuses if they conflict).`;
+  if (s && s.ok && s.dirty) note += `${note ? ' · ' : ''}⚠ ${s.dirty} uncommitted file${s.dirty == 1 ? '' : 's'} there come along (git refuses if they conflict).`;
   $('swNote').innerHTML = note;
   $('swGo').disabled = w.busy || !w.repo || !name || !base || (!exists && !known);
   $('swGo').textContent = w.busy ? 'Working…' : exists ? 'Check out & open' : 'Create branch & open';
-  for (const el of document.querySelectorAll('.dbox input, .dbox [data-close], .dbox [data-co]')) el.disabled = w.busy;
+  for (const el of document.querySelectorAll('.dbox input, .dbox select, .dbox [data-close], .dbox [data-co]')) el.disabled = w.busy;
 }
 /** Create the new branch, or (existing) check out one of the issue's branches; then the repository opens. */
 async function runStart(existing, isCheckout) {
