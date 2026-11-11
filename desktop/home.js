@@ -390,7 +390,7 @@ const TYPE_SVG = {
   bug: '<svg viewBox="0 0 16 16"><g fill="none" stroke="#e5493a" stroke-width="1.5" stroke-linecap="round"><ellipse cx="8" cy="9.2" rx="3.6" ry="4.6"/><path d="M8 4.6v9.2M5.8 3.2 6.7 4.8M10.2 3.2 9.3 4.8M4.4 7.5H2.2M4.4 10.5H2.2M11.6 7.5h2.2M11.6 10.5h2.2M5 13l-1.4 1.4M11 13l1.4 1.4"/></g></svg>',
   task: '<svg viewBox="0 0 16 16"><rect x="1" y="1" width="14" height="14" rx="3" fill="#4bade8"/><path d="M4.5 8.2 7 10.6l4.6-5" fill="none" stroke="#fff" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg>',
   story: '<svg viewBox="0 0 16 16"><path d="M4 1.8h8v12.4L8 11l-4 3.2z" fill="none" stroke="#63ba3c" stroke-width="1.6" stroke-linejoin="round"/></svg>',
-  epic: '<svg viewBox="0 0 16 16"><rect x="1" y="1" width="14" height="14" rx="3" fill="#904ee2"/><path d="M9 3 5 9h3l-1 4 4-6H8z" fill="#fff"/></svg>',
+  epic: '<svg viewBox="0 0 16 16"><path d="M9.6 1.5 3.5 9h4.1l-1.2 5.5L12.5 7H8.4z" fill="none" stroke="#904ee2" stroke-width="1.5" stroke-linejoin="round"/></svg>',
   subtask: '<svg viewBox="0 0 16 16"><rect x="1.5" y="1.5" width="13" height="13" rx="3" fill="none" stroke="#4bade8" stroke-width="1.5"/><rect x="5" y="5" width="6" height="6" rx="1" fill="#4bade8"/></svg>',
 };
 const TYPE_KIND = { bug: 'bug', problema: 'bug', defeito: 'bug', erro: 'bug', incidente: 'bug', task: 'task', tarefa: 'task', story: 'story', historia: 'story', 'user story': 'story',
@@ -398,9 +398,10 @@ const TYPE_KIND = { bug: 'bug', problema: 'bug', defeito: 'bug', erro: 'bug', in
 function typeIcon(i) {
   const name = String(i.type || '').normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase().trim();
   const kind = TYPE_KIND[name] || (i.subtask ? 'subtask' : null);
+  if (!name && !i.subtask) return '<span class="ticon" title=""></span>'; // not known yet (a parent / link before its details load)
   const svg = kind ? TYPE_SVG[kind]
     : `<svg viewBox="0 0 16 16"><rect x="1" y="1" width="14" height="14" rx="3" fill="#8a909c"/><text x="8" y="11.5" text-anchor="middle" font-size="9" font-weight="700" fill="#fff" font-family="system-ui,sans-serif">${esc((i.type || '?')[0].toUpperCase())}</text></svg>`;
-  return `<span class="ticon" title="${esc(i.type || 'Unknown type')}">${svg}</span>`;
+  return `<span class="ticon" title="${esc(i.type)}">${svg}</span>`;
 }
 const PRIO = { highest: ['⇈', 'var(--del)'], high: ['↑', 'var(--del)'], medium: ['=', 'var(--warn)'], low: ['↓', 'var(--acc)'], lowest: ['⇊', 'var(--acc)'] };
 const GROUPS = [['indeterminate', 'In progress'], ['new', 'To do'], ['done', 'Done']];
@@ -580,12 +581,23 @@ function sectionHtml(id, title, state, sub, goal, issues, all) {
 }
 function renderBoard() {
   const box = $('blist'), on = BD.connected;
-  $('bselect').hidden = $('bfilter').hidden = $('breload').hidden = $('bminew').hidden = !on || !BD.boards;
+  $('bfilter').hidden = $('breload').hidden = $('bminew').hidden = !on || !BD.boards;
   $('breload').disabled = BD.loading;
   $('breload').textContent = BD.loading ? 'Loading…' : '↻ Reload';
   $('isite').textContent = BD.site ? BD.site.replace('https://', '') : '';
+  // which backlog: named by its project (a Jira backlog belongs to a board, but that's an
+  // implementation detail); the board's name only when one project has several
+  const label = b => {
+    const proj = b.projectName ? `${b.projectName}${b.project ? ` (${b.project})` : ''}` : b.project || b.name;
+    const many = BD.boards.filter(x => x.project && x.project === b.project).length > 1;
+    return many || !b.project ? `${proj} · ${b.name}` : proj;
+  };
+  const cur = BD.boards && BD.boards.find(b => b.id === BD.board);
+  $('bselect').hidden = !on || !BD.boards || BD.boards.length < 2;
+  $('bproj').hidden = !on || !cur || BD.boards.length >= 2;
+  $('bproj').textContent = cur ? label(cur) : '';
   if (BD.boards) {
-    const opts = BD.boards.map(b => `<option value="${b.id}"${b.id === BD.board ? ' selected' : ''}>${esc(b.name)}${b.type === 'kanban' ? ' (kanban)' : ''}</option>`).join('');
+    const opts = BD.boards.map(b => `<option value="${b.id}"${b.id === BD.board ? ' selected' : ''}>${esc(label(b))}</option>`).join('');
     if ($('bselect').innerHTML !== opts) $('bselect').innerHTML = opts;
   }
   if (on === false) {
@@ -811,6 +823,7 @@ function renderDetail() {
   if (!w || !$('tdMeta')) return;
   $('tdMeta').innerHTML = metaHtml();
   $('tdHead').innerHTML = headHtml();
+  $('tdType').innerHTML = typeIcon(w.detail || w.issue); // known once the details arrive
   const d = w.detail, box = $('tdBody');
   if (!d) {
     $('tdDesc').innerHTML = w.detailError ? `<div class="err">${esc(w.detailError)}</div>`
@@ -836,6 +849,7 @@ async function loadBranches() {
   if (!w || !w.repo) return;
   const repo = w.repo;
   w.branches = null;
+  w.showNew = null; // decided once the branches are known
   renderBranches();
   const r = await api.repoBranches(repo);
   if (SW !== w || w.repo !== repo) return; // another repository was picked meanwhile
@@ -867,7 +881,7 @@ function renderStart() {
       return `<option value="${esc(r.path)}"${r.path === w.repo ? ' selected' : ''}>${esc(r.title)}${SIDE[r.side] ? ` (${SIDE[r.side]})` : ''}${br ? ` · ${esc(br)}` : ''}</option>`;
     }).join('') + '</select>'
     : '<span class="err">No repositories on Home yet: add or clone one first.</span>';
-  openDialog(`<div class="dhead">${typeIcon(i)}`
+  openDialog(`<div class="dhead"><span id="tdType">${typeIcon(i)}</span>`
     + `<a class="tkey" href="${esc(i.url)}" target="_blank" title="Open in Jira">${esc(i.key)} ↗</a><span class="thead" id="tdHead"></span><span class="sp" style="flex:1"></span>`
     + '<button class="dx" data-close title="Close (Esc)">×</button></div><div class="dbody">'
     + `<h3 class="tsum">${esc(i.summary)}</h3>`
@@ -877,15 +891,16 @@ function renderStart() {
     + '<div class="tfoot">'
     + `<div class="trow"><span class="tlab">Repository</span>${pick}</div>`
     + `<div class="trow trow-top"><span class="tlab">Branches</span><div id="swExisting"></div></div>`
-    + '<div class="trow"><span class="tlab">New branch</span>'
+    + '<div class="trow" id="swNewRow" hidden><span class="tlab">New branch</span>'
     + `<input id="swName" value="${esc(w.branch)}" spellcheck="false" title="Branch name (from your template in Integrations → Jira)">`
     + '<span class="mut">from</span>'
     + `<input id="swBase" list="swBases" value="${esc(w.base)}" spellcheck="false" placeholder="Start from…" title="Branch to start from: pick one of the repository's branches">`
     + `<label class="chk" title="Fetch first, so it starts from the newest commit"><input type="checkbox" id="swFetch"${w.fetch ? ' checked' : ''}><span>Fetch</span></label>`
     + '<datalist id="swBases"></datalist></div>'
-    + '<div class="tnote"><span class="help" id="swNote"></span><span class="err" id="swErr"></span></div>'
+    + '<div class="tnote" id="swNoteRow"><span class="help" id="swNote"></span><span class="err" id="swErr"></span></div>'
     + '<div class="tbtns"><span class="help">Nothing is changed in Jira.</span><span class="sp"></span>'
-    + '<button class="btn" data-close>Close</button><button class="btn primary" id="swGo">Create branch &amp; open</button></div></div>', 'ticket');
+    + '<button class="btn" data-close>Close</button><button class="btn" id="swNew" hidden>+ New branch</button>'
+    + '<button class="btn primary" id="swGo" hidden>Create branch &amp; open</button></div></div>', 'ticket');
   $('tdBody').addEventListener('click', openRef);
   $('tdDesc').addEventListener('click', openRef);
   $('tdMeta').addEventListener('click', openRef);
@@ -895,6 +910,7 @@ function renderStart() {
   $('swFetch').addEventListener('change', e => { w.fetch = e.target.checked; });
   if ($('swRepo')) $('swRepo').addEventListener('change', e => { w.repo = e.target.value; loadBranches(); });
   $('swGo').addEventListener('click', () => runStart());
+  $('swNew').addEventListener('click', () => { w.showNew = !w.showNew; applyMode(); if (w.showNew) $('swName').focus(); });
   $('swName').addEventListener('keydown', e => { if (e.key === 'Enter') runStart(); });
   $('swExisting').addEventListener('click', e => { const b = e.target.closest('[data-co]'); if (b) runStart(b.dataset.co, true); });
   renderBranches();
@@ -916,7 +932,9 @@ function renderBranches() {
           + (cur ? '<span class="tag on">checked out</span>' : '') + `<span class="mut xt">${rel(x.t)}</span>`
           + `<button class="btn${cur ? '' : ' primary'} xgo" data-co="${esc(x.name)}">${cur ? 'Open' : 'Check out'}</button></div>`;
       }).join('') + '</div>'
-      : `<div class="help">None for ${esc(SW.issue.key)} in ${esc(title)} yet: create one below.</div>`;
+      : `<div class="help">None for ${esc(SW.issue.key)} in ${esc(title)} yet.</div>`;
+    // the issue's branches first; the New branch form only when asked for (or when there are none)
+    if (w.showNew === null) w.showNew = !list.length;
     // the suggested name is taken: suggest the next free one (name-2, name-3…) so New branch creates a new one
     if (!w.nameEdited) {
       const taken = new Set([...b.local.map(x => x.name), ...b.remote.map(x => x.name.slice(x.name.indexOf('/') + 1))]);
@@ -948,7 +966,21 @@ function updateStart() {
   $('swNote').innerHTML = note;
   $('swGo').disabled = w.busy || !w.repo || !name || !base || (!exists && !known);
   $('swGo').textContent = w.busy ? 'Working…' : exists ? 'Check out & open' : 'Create branch & open';
-  for (const el of document.querySelectorAll('.dbox input, .dbox select, .dbox [data-close], .dbox [data-co]')) el.disabled = w.busy;
+  for (const el of document.querySelectorAll('.dbox input, .dbox select, .dbox [data-close], .dbox [data-co], #swNew')) el.disabled = w.busy;
+  applyMode();
+}
+/** Existing branches only, or also the New branch form (after "+ New branch", or when there are none). */
+function applyMode() {
+  const w = SW;
+  if (!w || !$('swGo')) return;
+  const ready = w.branches && !w.branches.error, show = !!w.showNew || !!(w.branches && w.branches.error);
+  const has = ready && issueBranches().length > 0;
+  $('swNewRow').hidden = !show;
+  $('swNoteRow').hidden = !show && !$('swErr').textContent;
+  $('swGo').hidden = !show;
+  $('swNew').hidden = !has;
+  $('swNew').textContent = show ? 'Cancel new branch' : '+ New branch';
+  $('swNew').classList.toggle('primary', !show);
 }
 /** Create the new branch, or (existing) check out one of the issue's branches; then the repository opens. */
 async function runStart(existing, isCheckout) {

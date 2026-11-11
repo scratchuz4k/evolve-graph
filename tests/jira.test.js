@@ -52,10 +52,10 @@ test('myIssues asks for open issues assigned to me and maps them', async () => {
 
 test('boards lists every page', async () => {
   const f = fakeFetch(
-    [200, { values: [{ id: 1, name: 'CPQ board', type: 'scrum', location: { projectKey: 'CPQ' } }], isLast: false }],
+    [200, { values: [{ id: 1, name: 'KAN board', type: 'scrum', location: { projectKey: 'CPQ', projectName: 'CPQ 2.0' } }], isLast: false }],
     [200, { values: [{ id: 2, name: 'Ops', type: 'kanban' }], isLast: true }]);
   assert.deepEqual(await jira.boards(CREDS, f), [
-    { id: 1, name: 'CPQ board', type: 'scrum', project: 'CPQ' }, { id: 2, name: 'Ops', type: 'kanban', project: '' }]);
+    { id: 1, name: 'KAN board', type: 'scrum', project: 'CPQ', projectName: 'CPQ 2.0' }, { id: 2, name: 'Ops', type: 'kanban', project: '', projectName: '' }]);
   assert.match(f.calls[0].url, /\/rest\/agile\/1\.0\/board\?startAt=0&maxResults=100$/);
   assert.match(f.calls[1].url, /startAt=1&/);
 });

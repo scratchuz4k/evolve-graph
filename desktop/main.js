@@ -879,7 +879,7 @@ async function smokeRun(W) {
       url: 'https://example.atlassian.net/browse/' + key, parent: null, assignee: who ? { name: who, id: who === 'Marcos Ferreira' ? 'me' : 'x' } : null });
     loadedFor.add(1);
     BD.shut = new Set(['s3']);
-    Object.assign(BD, { connected: true, me: 'me', site: 'https://example.atlassian.net', boards: [{ id: 1, name: 'CPQ board', type: 'scrum', project: 'CPQ' }, { id: 2, name: 'Ops', type: 'kanban', project: 'OPS' }], board: 1, error: '', loading: false, data: {
+    Object.assign(BD, { connected: true, me: 'me', site: 'https://example.atlassian.net', boards: [{ id: 1, name: 'KAN board', type: 'scrum', project: 'CPQ', projectName: 'CPQ 2.0' }, { id: 2, name: 'OPS board', type: 'kanban', project: 'OPS', projectName: 'Operations' }], board: 1, error: '', loading: false, data: {
       sprints: [
         { id: 2, name: 'CPQ Sprint 12', state: 'active', goal: 'Prices on quote items', start: now - 7 * 86400e3, end: now + 7 * 86400e3, issues: [
           I('CPQ-571', 'Display Cost Price and Sell Price on Quote Items', 'Code Review', 'indeterminate', 'Story', 'Medium', 'Marcos Ferreira'),
@@ -898,7 +898,8 @@ async function smokeRun(W) {
     if (firstByPrio !== 'CPQ-612' || document.querySelectorAll('#blist th.on').length) return { sorted: false };
     // type icons also for Portuguese type names
     const icons = typeIcon({ type: 'História' }).includes('#63ba3c') && typeIcon({ type: 'Tarefa' }).includes('#4bade8')
-      && typeIcon({ type: 'Problema' }).includes('#e5493a') && typeIcon({ type: 'Subtarefa' }).includes('rect x="5"');
+      && typeIcon({ type: 'Problema' }).includes('#e5493a') && typeIcon({ type: 'Subtarefa' }).includes('rect x="5"')
+      && typeIcon({ type: 'Épico' }).includes('#904ee2') && !typeIcon({ type: '' }).includes('<svg');
     if (!icons) return { sorted: true, icons: false };
     return { sorted: true, sections: document.querySelectorAll('#blist .sprint').length, rows: document.querySelectorAll('#blist .issue').length, boards: document.querySelectorAll('#bselect option').length };
   })()`);
@@ -927,9 +928,14 @@ async function smokeRun(W) {
     const meta = document.querySelectorAll('#tdMeta .tmi, #tdHead > span').length, buttons = document.querySelectorAll('.jt .igo, .jt .c-go').length;
     return { branch: document.getElementById('swName') && document.getElementById('swName').value, repos: document.querySelectorAll('#swRepo option').length,
       existing: document.querySelectorAll('#swExisting .xrow').length, bases: document.querySelectorAll('#swBases option').length, error: SW && SW.branches && SW.branches.error,
+      formHidden: document.getElementById('swNewRow').hidden && document.getElementById('swGo').hidden, newButton: !document.getElementById('swNew').hidden,
       safe, meta, buttons, rich: safe ? '' : rich + ' xss=' + window.__xss };
   })()`);
   await shot('home-startwork.png');
+  const shown = await wc.executeJavaScript(`(async () => { document.getElementById('swNew').click(); await new Promise(r => setTimeout(r, 300)); return !document.getElementById('swNewRow').hidden && !document.getElementById('swGo').hidden; })()`);
+  wc.invalidate(); await sleep(500);
+  if (!shown) { failed = true; lines.push('SMOKE FAIL + New branch did not show the form'); }
+  await shot('home-ticket-new.png');
   await wc.executeJavaScript(`(() => { const b = document.querySelector('#dlg .dbox > .dbody'); b.scrollTop = b.scrollHeight; return true; })()`);
   await shot('home-ticket-bottom.png');
   await wc.executeJavaScript(`closeDialog(); openClone().then(() => true)`);
@@ -940,10 +946,10 @@ async function smokeRun(W) {
   lines.push(`SMOKE GITHUB VIEW rows=${gh.rows} open=${gh.open} clone=${gh.clone}`);
   if (gh.rows !== 3 || gh.open + gh.clone !== 3) failed = true;
   const jiraOk = jr.card && jr.preview === 'CPQ-571-Display-Cost-Price-and-Sell-Price-on-Quote-Items' && jr.shown === 3 && jr.groups === 2
-    && sw.branch === 'CPQ-571-Display-Cost-Price-and-Sell-Price-on-Quote-Items-2' && sw.existing === 1 && sw.repos === SMOKE.length && sw.bases > 0 && !sw.error && sw.safe && sw.meta >= 10 && sw.buttons === 0;
+    && sw.branch === 'CPQ-571-Display-Cost-Price-and-Sell-Price-on-Quote-Items-2' && sw.existing === 1 && sw.repos === SMOKE.length && sw.bases > 0 && !sw.error && sw.safe && sw.meta >= 10 && sw.buttons === 0 && sw.formHidden && sw.newButton;
   if (!jiraOk) failed = true;
   lines.push(`SMOKE JIRA ${jiraOk ? 'OK' : 'FAIL'} card=${jr.card} preview=${jr.preview} issues=${jr.shown} groups=${jr.groups} startBranch=${sw.branch} repos=${sw.repos}`
-    + ` existingBranches=${sw.existing} baseChoices=${sw.bases} ticketFields=${sw.meta} htmlSafe=${sw.safe} startButtons=${sw.buttons}${sw.error ? ' error=' + sw.error : ''}${sw.rich ? ' rich=' + sw.rich : ''}`);
+    + ` existingBranches=${sw.existing} baseChoices=${sw.bases} branchesFirst=${sw.formHidden && sw.newButton} ticketFields=${sw.meta} htmlSafe=${sw.safe} startButtons=${sw.buttons}${sw.error ? ' error=' + sw.error : ''}${sw.rich ? ' rich=' + sw.rich : ''}`);
   // GG_SMOKE_CLONE="url|parent|name;...": clone through the real Home API (progress + result)
   for (const spec of (process.env.GG_SMOKE_CLONE || '').split(';').filter(Boolean)) {
     const [url, parent, name] = spec.split('|');

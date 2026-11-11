@@ -176,7 +176,8 @@ npm run shortcut     # adds "git-graph" to the Start menu (remove: scripts\insta
     project).
   - **Branches for KEY**: the repository's branches whose name has the issue key (local and
     remote, newest first, which one is checked out), each with **Check out** (a branch only on
-    origin is checked out tracking it).
+    origin is checked out tracking it). When there are some, they're all the panel shows, plus a
+    **+ New branch** button that opens the form below; with none, the form shows directly.
   - **New branch**: name from the template (if it's taken, the next free `…-2` is suggested), and
     **Start from**: any of the repository's branches (suggestions list them all; typing filters).
     A local name like `dev` starts from `origin/dev` when it exists (newest). **Fetch first**

@@ -142,7 +142,11 @@ async function paged(creds, pathname, key, fetchImpl, max = 500) {
 /** Boards you can see (Jira Software): [{id, name, type: scrum | kanban, project}]. */
 async function boards(creds, fetchImpl) {
   const list = await paged(creds, '/rest/agile/1.0/board', 'values', fetchImpl, 300);
-  return list.map(b => ({ id: b.id, name: b.name, type: b.type, project: b.location ? b.location.projectKey || '' : '' }));
+  return list.map(b => ({
+    id: b.id, name: b.name, type: b.type,
+    project: b.location ? b.location.projectKey || '' : '',
+    projectName: b.location ? b.location.projectName || b.location.displayName || '' : '',
+  }));
 }
 
 /**
