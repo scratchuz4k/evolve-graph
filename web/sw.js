@@ -2,7 +2,7 @@
 // (the page then shows how to start it). Network first, so UI edits are never stale;
 // the cache is only an offline fallback. /api/ is never cached.
 const CACHE = 'evolve-graph-v7';
-const SHELL = ['/', '/style.css', '/app.js', '/layout.js', '/conflict.js', '/ci.js', '/jira.js', '/jira.css', '/ticket.js', '/ticket.css', '/openin.js', '/diffview.js', '/manifest.webmanifest', '/icon.svg', '/icon-192.png'];
+const SHELL = ['/', '/style.css', '/app.js', '/layout.js', '/conflict.js', '/ci.js', '/jira.js', '/jira.css', '/ticket.js', '/ticket.css', '/openin.js', '/markdown.js', '/diffview.js', '/manifest.webmanifest', '/icon.svg', '/icon-192.png'];
 
 self.addEventListener('install', e => {
   e.waitUntil(caches.open(CACHE).then(c => c.addAll(SHELL)).then(() => self.skipWaiting()));

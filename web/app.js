@@ -3,6 +3,7 @@ import { parseConflicts, choose, buildResult } from './conflict.js';
 import { ciInit, ciWatch, ciDecorate, ciPanel } from './ci.js';
 import { initJira, jiraRefresh, jiraSidebar, jiraCard, jiraPrefill, jiraOnlyPrefix, jiraAfterPush } from './jira.js';
 import { initOpenIn } from './openin.js';
+import { markdown } from './markdown.js';
 import { diffHtml } from './diffview.js';
 
 const ROW = 28, LANE = 16, PAD = 14, PAGE = 1500;
@@ -181,7 +182,7 @@ function refsHtml(refs, ci, max = 3) {
 
 function rowHtml(i) {
   const c = S.commits[i], r = S.rows[i];
-  const cls = 'row cols' + (c.h === S.sel ? ' sel' : '') + (S.mset.has(i) ? ' hit' : '') + (c.wip ? ' wip' : '');
+  const cls = 'row cols' + (c.h === S.sel ? ' sel' : '') + (S.mset.has(i) ? ' hit' : '') + (c.wip ? ' wip' : '') + (c.h === S.flash ? ' flash' : '');
   if (c.wip) {
     const n = S.state.dirty, op = S.state.op ? `<span class="opflag">${S.state.op.toUpperCase()}</span> ` : '';
     return `<div class="${cls}" data-i="${i}" style="top:${i * ROW}px"><div></div><div class="msg">${op}<span class="subj">// WIP · ${n} changed file${n == 1 ? '' : 's'}</span></div><div></div><div></div><div></div></div>`;
@@ -277,7 +278,9 @@ function setPinned(on) {
 function setFileTree(on) {
   S.fileTree = on;
   try { on ? localStorage.setItem('gg:fileTree', '1') : localStorage.removeItem('gg:fileTree'); } catch { /* storage unavailable */ }
-  if (S.detail) showDetail(S.detail.wip ? 'WIP' : S.detail.h); else refreshDrawerHead();
+  if (S.detail) return showDetail(S.detail.wip ? 'WIP' : S.detail.h);
+  if (prOpen()) renderCompare(); // the pull request form's files
+  refreshDrawerHead();
 }
 function setDrawerWidth(w, save) {
   S.dw = Math.round(Math.max(340, Math.min(w, innerWidth - 320, 1100)));
@@ -1135,21 +1138,29 @@ function toastAction(m, label, fn, ms = 8000) {
   clearTimeout(toast.t); toast.t = setTimeout(() => t.style.display = 'none', ms);
 }
 
-// The Create pull request drawer: base repository (a fork's parent first) and branch, title,
-// description, draft. Title and description come from the Jira issue in the branch name if any.
-const PD = { ref: null, data: null, busy: false, tok: 0 };
+// The Create pull request form, in the drawer (pin, resize and Esc like a commit): base repository
+// (a fork's parent first) and branch, title, description (the repository's pull request template,
+// Write / Preview), draft; below it the commits and changed files the pull request would hold
+// (GitHub's compare), each file's diff in the diff view. Title and description start from the
+// Jira issue in the branch name if any.
+const PD = { ref: null, data: null, busy: false, tok: 0, auto: '', tplSel: '', cmp: null, ctok: 0 };
+const prOpen = () => !!$('#detail .prpanel');
+function prPanel(body) {
+  const sub = PD.ref.type === 'remote' ? PD.ref.name : PD.ref.short;
+  return `<div class="prpanel" data-tok="${PD.tok}"><div class="dhead"><span class="dkind">New pull request</span>`
+    + `<code class="dsha" title="${esc(sub)}">${esc(sub)}</code><span class="sp"></span>`
+    + `<button class="ib" data-prreload title="Compare again with GitHub">↻</button>${dbtn('tree', IC.tree, treeTitle(), S.fileTree)}${drawerBtns()}</div>`
+    + `<div class="prmain" id="prbody">${body}</div><div id="prcmp"></div>`
+    + '<div class="prfoot"><span class="prerr" id="prerr"></span><button class="btn" id="prcancel">Cancel</button>'
+    + '<button class="btn primary" id="prgo" title="Create pull request (Ctrl+Enter)" disabled>Create pull request</button></div></div>';
+}
 async function openPrDrawer(r) {
   const tok = ++PD.tok;
-  Object.assign(PD, { ref: { type: r.type, name: r.name, short: r.short, remote: r.remote, upstream: r.upstream, gone: r.gone }, data: null, busy: false });
-  $('#prsub').textContent = r.type === 'remote' ? r.name : r.short;
-  $('#prbody').innerHTML = '<div class="mut prwait">Asking GitHub…</div>';
-  $('#prerr').textContent = '';
-  $('#prgo').disabled = true;
-  $('#prd').hidden = false;
-  requestAnimationFrame(() => document.body.classList.add('prd-open'));
+  Object.assign(PD, { ref: { type: r.type, name: r.name, short: r.short, remote: r.remote, upstream: r.upstream, gone: r.gone }, data: null, busy: false, cmp: null });
+  showPanel(prPanel('<div class="mut prwait">Asking GitHub…</div>'));
   let d;
   try { d = await window.pullRequests.defaults(PD.ref); } catch (e) { d = { ok: false, error: e.message }; }
-  if (tok !== PD.tok || $('#prd').hidden) return;
+  if (tok !== PD.tok || !$(`#detail .prpanel[data-tok="${tok}"]`)) return;
   if (!d || !d.ok) {
     $('#prbody').innerHTML = `<div class="prerr">${esc(d && d.notConnected ? 'Connect GitHub on Home (Integrations) first.' : (d && d.error) || 'GitHub did not answer.')}</div>`;
     return;
@@ -1162,14 +1173,21 @@ async function openPrDrawer(r) {
       : `<div class="prfrom"><code class="bn">${esc(t0.slug)}</code></div>`}</div>`
     + '<div class="prf"><label for="prbase">Base branch</label><select id="prbase"></select></div>'
     + `<div class="prf"><label for="prtitle">Title</label><input id="prtitle" autocomplete="off" value="${esc(d.title)}"></div>`
-    + `<div class="prf"><label for="prdesc">Description</label><textarea id="prdesc" rows="9" placeholder="What changed and why (Markdown)">${esc(d.body)}</textarea></div>`
+    + '<div class="prf"><div class="prtabs"><label for="prdesc">Description</label>'
+    + '<select id="prtpl" class="prtpl" title="The repository\'s pull request template" hidden></select><span class="sp"></span>'
+    + '<button class="prtab on" data-prtab="write" title="Write (Ctrl+Shift+P switches)">Write</button><button class="prtab" data-prtab="preview" title="Preview (Ctrl+Shift+P switches)">Preview</button></div>'
+    + '<textarea id="prdesc" rows="9" placeholder="What changed and why (Markdown)"></textarea>'
+    + '<div class="rich prprev" id="prprev" tabindex="0" hidden></div></div>'
     + '<label class="chk"><input type="checkbox" id="prdraft"> Create as a draft</label>'
-    + (d.issue ? `<div class="mut prjira">Title and description from Jira <a href="${esc(d.issue.url)}" target="_blank">${esc(d.issue.key)}</a></div>` : '');
+    + (d.issue ? `<div class="mut prjira">Title from Jira <a href="${esc(d.issue.url)}" target="_blank">${esc(d.issue.key)}</a>, linked in the description</div>` : '');
   fillBases();
+  fillTemplates();
+  setPrBody(prBodyFor(prTemplate()));
   $('#prgo').disabled = false;
   const ti = $('#prtitle');
   ti.focus();
   ti.setSelectionRange(ti.value.length, ti.value.length);
+  prCompare();
 }
 const prTarget = () => PD.data.targets[$('#prrepo') ? +$('#prrepo').value : 0];
 function fillBases() {
@@ -1182,16 +1200,129 @@ function fillBases() {
   const pick = last && names.includes(last) && !(same && last === PD.data.head.branch) ? last : t.defaultBranch;
   $('#prbase').innerHTML = names.map(b => `<option${b === pick ? ' selected' : ''}>${esc(b)}</option>`).join('');
 }
+
+// ---- the description: Jira link + the repository's pull request template
+
+// the target repository's templates in the picker (hidden when it has none); the first is chosen
+function fillTemplates() {
+  const list = prTarget().templates || [], sel = $('#prtpl');
+  sel.innerHTML = list.map((t, i) => `<option value="${i}" title="${esc(t.path)}">Template: ${esc(t.name)}</option>`).join('')
+    + '<option value="">No template</option>';
+  sel.hidden = !list.length;
+  sel.value = list.length ? '0' : '';
+  PD.tplSel = sel.value;
+}
+const prTemplate = () => { const v = $('#prtpl').value; return v === '' ? null : (prTarget().templates || [])[+v] || null; };
+const prBodyFor = tpl => [PD.data.body, tpl && tpl.body.trim()].filter(Boolean).join('\n\n');
+function setPrBody(v) {
+  $('#prdesc').value = v;
+  PD.auto = v;
+  if (!$('#prprev').hidden) prPreview();
+}
+// another template: replaces the description, after asking when it was edited
+async function applyTemplate() {
+  const sel = $('#prtpl'), tpl = prTemplate(), next = prBodyFor(tpl), cur = $('#prdesc').value;
+  if (cur === next) { PD.tplSel = sel.value; return; }
+  if (cur !== PD.auto && cur.trim()) {
+    const ok = await confirmModal('Replace the description?', `The description was edited. Replace it with ${tpl ? `the "${tpl.name}" template` : 'the description without a template'}?`, 'Replace');
+    if (!prOpen()) return;
+    if (!ok) { sel.value = PD.tplSel; return; }
+  }
+  PD.tplSel = sel.value;
+  setPrBody(next);
+}
+// Write / Preview of the description (GitHub flavoured Markdown)
+function prPreview() {
+  const ta = $('#prdesc'), pv = $('#prprev');
+  pv.innerHTML = ta.value.trim() ? markdown(ta.value) : '<p class="mut">Nothing to preview.</p>';
+}
+function prTab(preview) {
+  const ta = $('#prdesc'), pv = $('#prprev');
+  if (!ta || !pv) return;
+  if (preview) {
+    prPreview();
+    pv.style.minHeight = ta.offsetHeight + 'px';
+  }
+  ta.hidden = preview;
+  pv.hidden = !preview;
+  document.querySelectorAll('#prbody [data-prtab]').forEach(b => b.classList.toggle('on', (b.dataset.prtab === 'preview') === preview));
+  (preview ? pv : ta).focus();
+}
+
+// ---- what goes in: commits and changed files (GitHub's compare of base...branch)
+
+async function prCompare(fresh) {
+  const box = $('#prcmp');
+  if (!box || !PD.data) return;
+  const tok = ++PD.ctok, t = prTarget(), base = $('#prbase').value;
+  PD.cmp = null;
+  closeDiff();
+  if (!window.pullRequests.compare) {
+    box.innerHTML = '<div class="dsec mut">Restart evolve-graph (View → Restart App) to see the commits and files here.</div>';
+    return;
+  }
+  box.innerHTML = `<div class="dsec mut">Comparing ${esc(base)} with ${esc(PD.data.head.branch)}…</div>`;
+  let r;
+  try { r = await window.pullRequests.compare({ ref: PD.ref, slug: t.slug, base, fresh: !!fresh }); } catch (e) { r = { ok: false, error: e.message }; }
+  if (tok !== PD.ctok || !prOpen()) return;
+  if (!r || !r.ok) {
+    box.innerHTML = `<div class="dsec prerr">Could not compare: ${esc((r && r.error) || 'GitHub did not answer.')}</div>`;
+    return;
+  }
+  PD.cmp = { ...r, base };
+  renderCompare();
+}
+function renderCompare() {
+  const box = $('#prcmp'), c = PD.cmp;
+  if (!box || !c) return;
+  const head = esc(PD.data.head.branch), base = esc(c.base), n = (k, w) => `${k} ${w}${k === 1 ? '' : 's'}`;
+  const warn = !c.total ? `<div class="prwarn">${base} already has every commit of ${head}: nothing to merge.</div>`
+    : c.behind ? `<div class="note">${head} is ${n(c.behind, 'commit')} behind ${base}.</div>` : '';
+  const commits = c.commits.map(k => `<li data-prc="${esc(k.h)}" title="${esc(k.body)}\n\n${esc(k.an)} · ${absd(k.t)}${S.idx.has(k.h) ? '\nClick to show it in the graph' : ''}">`
+    + `<code class="pch">${esc(k.h.slice(0, 7))}</code><span class="pcs">${esc(k.s)}</span>${avatar(k.an, k.ae)}<span class="mut pct">${rel(k.t)}</span></li>`).join('');
+  box.innerHTML = `<div class="prcsec"><div class="fhead"><span>${n(c.total, 'commit')}</span><span class="mut prcm">into ${base}</span></div>${warn}`
+    + (c.commits.length ? `<ul class="files prcommits">${commits}</ul>` : '')
+    + (c.total > c.commits.length ? `<div class="note">GitHub lists the first ${c.commits.length} only.</div>` : '') + '</div>'
+    + (c.files.length ? `<div class="prcsec">${filesBlock(c.files, c.moreFiles ? 'GitHub lists the first 300 files only.' : '')}</div>` : '');
+}
+// a changed file's diff in the diff view (from GitHub, as the pull request will show it)
+function prDiff(i) {
+  const f = PD.cmp && PD.cmp.files[i];
+  if (!f) return;
+  S.ftok++;
+  document.querySelectorAll('#prcmp .files li[data-f]').forEach(li => li.classList.toggle('on', +li.dataset.f === i));
+  $('#diff').hidden = false;
+  $('#dtitle').innerHTML = `<span class="st st-${f.st}">${f.st}</span> ${esc(f.old ? f.old + ' → ' + f.path : f.path)} <span class="mut mono" style="font-weight:400">${esc(PD.cmp.base)}…${esc(PD.data.head.branch)}</span>`;
+  const body = $('#dbody');
+  body.scrollTop = 0;
+  body.innerHTML = f.patch ? diffHtml(f.patch, f.path) + (f.cut ? '<div class="empty">Diff truncated (too large)</div>' : '')
+    : `<div class="empty">${f.bin ? 'Binary file' : f.nopatch ? 'GitHub sends no diff for this file (too large)' : f.old ? 'Renamed without changes' : 'No textual changes'}</div>`;
+}
+// a commit of the pull request: scroll the graph to it (the form stays)
+function prShowCommit(h) {
+  const i = S.idx.get(h);
+  if (i == null) return toast('That commit is not in the graph (Fetch to get it).');
+  center(i);
+  S.flash = h; // highlighted for a moment (not selected: the drawer keeps the form)
+  render();
+  clearTimeout(prShowCommit.t);
+  prShowCommit.t = setTimeout(() => { S.flash = null; schedule(); }, 1800);
+}
+
+// Leaving the form: an empty drawer stays when pinned, else the drawer closes.
 function closePrDrawer() {
-  PD.tok++;
-  document.body.classList.remove('prd-open');
-  $('#prd').hidden = true;
+  PD.tok++; PD.ctok++;
+  if (!prOpen()) return;
+  closeDiff();
+  setDetailEmpty('Select a commit');
+  if (!S.pinned) closeDrawer();
 }
 async function submitPr() {
-  if (!PD.data || PD.busy) return;
+  if (!PD.data || PD.busy || !prOpen()) return;
   const t = prTarget(), title = $('#prtitle').value.trim();
   if (!title) { $('#prerr').textContent = 'Enter a title.'; $('#prtitle').focus(); return; }
   PD.busy = true;
+  const tok = PD.tok;
   $('#prgo').disabled = true;
   $('#prgo').textContent = 'Creating…';
   $('#prerr').textContent = '';
@@ -1200,24 +1331,61 @@ async function submitPr() {
     r = await window.pullRequests.create({ ref: PD.ref, slug: t.slug, base: $('#prbase').value, title, body: $('#prdesc').value, draft: $('#prdraft').checked });
   } catch (e) { r = { ok: false, error: e.message }; }
   PD.busy = false;
-  $('#prgo').disabled = false;
-  $('#prgo').textContent = 'Create pull request';
-  if (!r || !r.ok) { $('#prerr').textContent = (r && r.error) || 'GitHub did not answer.'; return; }
+  const here = tok === PD.tok && prOpen(); // the form may have been closed meanwhile
+  if (here) {
+    $('#prgo').disabled = false;
+    $('#prgo').textContent = 'Create pull request';
+  }
+  if (!r || !r.ok) {
+    const msg = (r && r.error) || 'GitHub did not answer.';
+    if (here) $('#prerr').textContent = msg; else toast(`Pull request not created: ${msg}`);
+    return;
+  }
   try { localStorage.setItem('gg:prBase:' + t.slug.toLowerCase(), r.pr.base.ref); } catch { /* storage unavailable */ }
-  closePrDrawer();
+  if (here) closePrDrawer();
   toastAction(`Opened pull request #${r.pr.number}${r.pr.state === 'draft' ? ' (draft)' : ''}.`, 'Open on GitHub', () => window.open(r.pr.url), 12000);
   loadPrs(true);
 }
-function prKey(e, inp) {
-  if (e.key === 'Escape') { e.preventDefault(); if (inp && e.target.id === 'prdesc') e.target.blur(); else closePrDrawer(); }
-  else if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) { e.preventDefault(); submitPr(); }
-  else if (e.key === 'Enter' && e.target.id === 'prtitle') { e.preventDefault(); $('#prdesc').focus(); }
+// Keys inside the form; true when handled. Esc in the description only leaves it (never loses text).
+function prKey(e) {
+  if (!e.target.closest || !e.target.closest('#detail .prpanel')) return false;
+  const mod = e.ctrlKey || e.metaKey;
+  if (e.key === 'Escape') {
+    if (!$('#ctx').hidden) return false; // a menu closes first
+    e.preventDefault();
+    if (e.target.id === 'prdesc' || e.target.id === 'prprev') e.target.blur();
+    else if (!$('#diff').hidden) closeDiff();
+    else closePrDrawer();
+    return true;
+  }
+  if (e.key === 'Enter' && mod) { e.preventDefault(); submitPr(); return true; }
+  if (mod && e.shiftKey && e.key.toLowerCase() === 'p' && $('#prdesc')) { e.preventDefault(); prTab(!$('#prdesc').hidden); return true; }
+  if (e.key === 'Enter' && e.target.id === 'prtitle') { e.preventDefault(); $('#prdesc').hidden ? $('#prprev').focus() : $('#prdesc').focus(); return true; }
+  return false;
 }
-$('#prd').addEventListener('click', e => { if (e.target.id === 'prd') closePrDrawer(); });
-$('#prx').addEventListener('click', closePrDrawer);
-$('#prcancel').addEventListener('click', closePrDrawer);
-$('#prgo').addEventListener('click', submitPr);
-$('#prbody').addEventListener('change', e => { if (e.target.id === 'prrepo') fillBases(); });
+$('#detail').addEventListener('click', e => {
+  if (!e.target.closest('.prpanel')) return;
+  const tab = e.target.closest('[data-prtab]');
+  if (tab) { e.preventDefault(); return prTab(tab.dataset.prtab === 'preview'); }
+  if (e.target.closest('[data-prreload]')) return prCompare(true);
+  const f = e.target.closest('#prcmp li[data-f]');
+  if (f) return prDiff(+f.dataset.f);
+  const c = e.target.closest('[data-prc]');
+  if (c) return prShowCommit(c.dataset.prc);
+  if (e.target.closest('#prcancel')) return closePrDrawer();
+  if (e.target.closest('#prgo')) return submitPr();
+});
+$('#detail').addEventListener('change', e => {
+  if (!PD.data || !e.target.closest('.prpanel')) return;
+  if (e.target.id === 'prrepo') {
+    const kept = $('#prdesc').value !== PD.auto; // an edited description stays
+    fillBases();
+    fillTemplates();
+    if (!kept) setPrBody(prBodyFor(prTemplate()));
+    prCompare();
+  } else if (e.target.id === 'prbase') prCompare();
+  else if (e.target.id === 'prtpl') applyTemplate();
+});
 
 // ------------------------------------------------------------------ search
 
@@ -1599,7 +1767,7 @@ document.addEventListener('keydown', e => {
     return;
   }
   if (codeZoomKey(e)) return;
-  if (!$('#prd').hidden) { prKey(e, inp); return; }
+  if (prKey(e)) return;
   if (msg && e.key === 'Enter' && (e.ctrlKey || e.metaKey)) { e.preventDefault(); doCommit(); return; }
   if (msg && e.key === 'Enter' && e.target.id === 'csum') { e.preventDefault(); $('#cdesc').focus(); return; }
   if (e.key === 'Escape') {

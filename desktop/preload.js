@@ -72,6 +72,7 @@ contextBridge.exposeInMainWorld('pullRequests', {
   list: (refs, fresh) => ipcRenderer.invoke('pr:list', refs, !!fresh),
   defaults: ref => ipcRenderer.invoke('pr:defaults', ref),
   create: opts => ipcRenderer.invoke('pr:create', opts),
+  compare: opts => ipcRenderer.invoke('pr:compare', opts),
 });
 
 // Jira in repository views (main.js answers only repo views): the checked-out branch's issue,

@@ -278,12 +278,20 @@ npm run shortcut     # adds "evolve-graph" to the Start menu (remove: scripts\in
   a minute; asked again when the branches change, after Push and after Create.
 - **Create pull request…**: offered after a Push (for a branch with no open pull request; not
   for main/master/dev/develop/trunk), and from right-click on a branch that has an upstream (or
-  a remote branch) and no open pull request. A drawer with the base repository (a fork's
+  a remote branch) and no open pull request. Opens in the drawer (pin, resize, Esc like a
+  commit) with the base repository (a fork's
   parent first), base branch (the one used last time for that repository, else its default
-  branch), title, description and **Create as a draft**; Ctrl+Enter creates. When the branch
+  branch), title, description (Write / Preview of the Markdown, Ctrl+Shift+P switches) and
+  **Create as a draft**; Ctrl+Enter creates. When the branch
   name carries a Jira issue key (as Start work names branches) and Jira is connected, the title
   is `KEY: summary` and the description links the issue; without Jira the title is `KEY: words
-  of the branch name`. GitHub's own refusals ("A pull request
+  of the branch name`. The description then gets the repository's **pull request template**
+  (pull_request_template.md in .github/, the root or docs/, or a PULL_REQUEST_TEMPLATE/ folder;
+  from the base repository's default branch, as GitHub does); with several, a picker switches
+  them (asking first when the text was edited). Below the form: the **commits** and **changed
+  files** the pull request would hold (GitHub's compare of base...branch, again when the base
+  changes or with ↻), a warning when there is nothing to merge; click a file for its diff,
+  a commit to find it in the graph. GitHub's own refusals ("A pull request
   already exists…", "No commits between…") are shown as they are.
 - Right-click a branch with a pull request → **Open pull request #N**.
 - The main process makes the GitHub calls; repository pages only get the results. The
@@ -418,6 +426,7 @@ web/ci.js          GitHub CI status dots, check list popover and drawer section 
 web/jira.*         Jira in the repository view: issue pill + card + ticket, branch panel, summary prefill, After Push (desktop only)
 web/ticket.*       a Jira ticket (header, details, description, sub-tasks, links, comments, Move to…, HTML sanitizer): Home's ticket drawer and the repository view's (Home loads it as ../web/ticket.*)
 web/diffview.js    diff view table: syntax colours (brackets by depth) and changed words on edited lines (unit tested)
+web/markdown.js    small safe GitHub-flavoured Markdown renderer (pull request description preview; unit tested)
 web/openin.js      desktop only: Open in VS Code / terminal / Explorer buttons and file menus
 web/sw.js          service worker for the browser install (not used in Electron)
 web/manifest.webmanifest, web/icon*.{svg,png}   icon: a seedling growing out of two commits
@@ -432,7 +441,7 @@ desktop/start.*    welcome / loading / error screen
 desktop/build/icon.ico
 desktop/scripts/install-shortcut.ps1
 scripts/make_icons.py   renders PNG + ICO icons (npm run icons)
-tests/             test_server.py (unittest); layout, conflict, github, github-pulls, github-ci, ci-watch, legacy-token, envcheck, jira, open, diffview .test.js (node:test)
+tests/             test_server.py (unittest); layout, conflict, github, github-pulls, github-ci, ci-watch, legacy-token, envcheck, jira, open, markdown, diffview .test.js (node:test)
 ```
 
 ## API

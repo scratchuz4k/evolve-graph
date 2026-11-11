@@ -469,13 +469,22 @@ a.ci-it:hover { background: var(--hov) }
 .prb.merged { --c: #a371f7 }
 .prb.closed { --c: var(--del) }
 .prb.merged, .prb.closed { background: none; border-color: transparent; opacity: .8 } /* done: quieter than open ones */
-.prbox .dsha { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap }
-#prd { position: fixed; inset: 0; z-index: 9; background: rgba(0,0,0,.3); opacity: 0; transition: opacity .2s ease }
-#prd[hidden] { display: none }
-body.prd-open #prd { opacity: 1 }
-.prbox { position: absolute; top: 0; right: 0; bottom: 0; width: min(520px, calc(100vw - 24px)); display: flex; flex-direction: column; background: var(--panel); border-left: 1px solid var(--line); box-shadow: -14px 0 36px rgba(0,0,0,.38); transform: translateX(100%); transition: transform .2s ease }
-body.prd-open .prbox { transform: none }
-.prmain { flex: 1; overflow: auto; padding: 14px 16px; display: flex; flex-direction: column; gap: 12px }
+/* the form lives in the detail drawer (pin, resize, Esc); its buttons stay at the bottom */
+.prpanel { min-height: 100%; display: flex; flex-direction: column }
+.prpanel .dsha { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap }
+.prmain { padding: 14px 16px; display: flex; flex-direction: column; gap: 12px }
+.prtabs { display: flex; align-items: flex-end; gap: 2px }
+.prtab { border: 1px solid transparent; border-bottom: 0; border-radius: 5px 5px 0 0; background: none; color: var(--mut); font: inherit; font-size: 12px; padding: 3px 10px; cursor: pointer; margin-bottom: -5px }
+.prtab:hover { color: var(--fg) }
+.prtab.on { color: var(--fg); background: var(--bg); border-color: var(--line) }
+.prprev { min-height: 160px; padding: 8px 10px; background: var(--bg); border: 1px solid var(--line); border-radius: 6px; outline: none }
+.prprev:focus { border-color: var(--acc) }
+.prprev[hidden] { display: none }
+.prprev h1 { font-size: 17px } .prprev h2 { font-size: 15px }
+.prprev hr { border: 0; border-top: 1px solid var(--line); margin: 10px 0 }
+.prprev img { max-width: 100% }
+.prprev li.task { list-style: none; margin-left: -18px }
+.prprev li.task input { vertical-align: -1px }
 .prf { display: flex; flex-direction: column; gap: 4px }
 .prf label { font-size: 11px; font-weight: 600; text-transform: uppercase; letter-spacing: .05em; color: var(--mut) }
 .prf select { width: 100%; background: var(--bg); color: var(--fg); border: 1px solid var(--line); border-radius: 6px; padding: 5px 7px; font: inherit; outline: none }
@@ -486,7 +495,22 @@ body.prd-open .prbox { transform: none }
 .prjira { font-size: 12px }
 .prjira a { color: var(--acc) }
 .prwait { padding: 20px 0 }
-.prfoot { display: flex; align-items: center; gap: 8px; padding: 10px 16px; border-top: 1px solid var(--line) }
+.prtabs .prtpl { width: auto; max-width: 55%; margin-left: 8px; padding: 1px 4px; font-size: 12px; align-self: center; background: var(--bg); color: var(--fg); border: 1px solid var(--line); border-radius: 5px; outline: none }
+.prtabs .prtpl[hidden] { display: none }
+/* what the pull request holds: commits, then the changed files (click: diff view) */
+#prcmp { flex: 1; border-top: 1px solid var(--line) }
+#prcmp > .dsec { border-bottom: 0 }
+.prcsec + .prcsec { border-top: 1px solid var(--line) }
+.prcsec .files { padding-bottom: 10px }
+.prcm { font-weight: 400; font-size: 12px }
+.prwarn { margin: 0 16px 8px; padding: 6px 9px; border-radius: 6px; font-size: 12px; color: var(--fg); background: color-mix(in srgb, var(--del) 16%, transparent); border: 1px solid color-mix(in srgb, var(--del) 40%, transparent) }
+.prcommits li { display: flex; align-items: center; gap: 8px; padding: 3px 16px; cursor: pointer; white-space: nowrap }
+.prcommits li:hover { background: var(--hov) }
+.prcommits .pch { font-size: 11.5px; color: var(--mut); flex: none }
+.prcommits .pcs { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis }
+.prcommits .pct { font-size: 11.5px; flex: none }
+.row.flash { background: color-mix(in srgb, var(--acc) 28%, transparent) }
+.prfoot { position: sticky; bottom: 0; z-index: 3; display: flex; align-items: center; gap: 8px; padding: 10px 16px; border-top: 1px solid var(--line); background: var(--panel) }
 .prerr { flex: 1; color: var(--del); font-size: 12px; white-space: pre-wrap; word-break: break-word }
 .prmain > .prerr { flex: none }
 .tact { margin-left: 8px }

@@ -937,7 +937,10 @@ ipcMain.handle('pr:defaults', async (e, ref) => {
     if (!head) return { ok: false, error: 'This branch is not on GitHub. Push it first.' };
     const info = await repoInfoCached(token, head.slug);
     const targets = await Promise.all([info.parent, { slug: info.slug, defaultBranch: info.defaultBranch }].filter(Boolean)
-      .map(async t => ({ ...t, branches: await github.repoBranches(token, t.slug) })));
+      .map(async t => {
+        const [branches, templates] = await Promise.all([github.repoBranches(token, t.slug), templatesCached(token, t.slug, t.defaultBranch)]);
+        return { ...t, branches, templates };
+      }));
     let issue = null;
     const creds = jiraCreds();
     if (creds) {
@@ -946,6 +949,36 @@ ipcMain.handle('pr:defaults', async (e, ref) => {
       }
     }
     return { ok: true, head, targets, ...github.pullText(head.branch, issue), issue: issue && { key: issue.key, url: issue.url } };
+  } catch (err) { return { ok: false, error: err.message }; }
+});
+/** The base repository's pull request templates (cached 10 minutes; none when GitHub can't say). */
+const templateCache = new Map(); // "owner/name@branch" (lowercase) -> {at, list}
+async function templatesCached(token, slug, ref) {
+  const k = `${slug}@${ref}`.toLowerCase(), c = templateCache.get(k);
+  if (c && Date.now() - c.at < 600000) return c.list;
+  let list = [];
+  try { list = await github.prTemplates(token, slug, ref); } catch { return []; } // not cached: try again next time
+  templateCache.set(k, { at: Date.now(), list });
+  return list;
+}
+/** The commits and changed files (with diffs) a pull request from `ref` into `slug`:`base` would hold. */
+const compareCache = new Map(); // "slug|base|head slug:branch" -> {at, data}
+ipcMain.handle('pr:compare', async (e, opts = {}) => {
+  const R = senderRepo(e);
+  if (!R || !opts || typeof opts !== 'object') return null;
+  const token = await prToken();
+  if (!token) return { ok: false, notConnected: true };
+  try {
+    const { remotes, fallback } = await repoGithubRemotes(R.repo);
+    const head = github.refHead(cleanRef(opts.ref), remotes, fallback);
+    if (!head) return { ok: false, error: 'This branch is not on GitHub. Push it first.' };
+    const slug = str(opts.slug), base = str(opts.base);
+    const k = `${slug}|${base}|${head.slug}:${head.branch}`.toLowerCase(), c = compareCache.get(k);
+    if (!opts.fresh && c && Date.now() - c.at < 30000) return { ok: true, ...c.data };
+    const data = await github.compare(token, { slug, base, head });
+    compareCache.set(k, { at: Date.now(), data });
+    if (compareCache.size > 20) compareCache.delete(compareCache.keys().next().value);
+    return { ok: true, ...data };
   } catch (err) { return { ok: false, error: err.message }; }
 });
 ipcMain.handle('pr:create', async (e, opts = {}) => {
