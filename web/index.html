@@ -19,9 +19,9 @@
     <b id="repo"></b>
   </div>
  </div>
-  <div class="actions" id="actions" hidden>
+  <div class="actions tb" id="actions" hidden>
     <div class="split">
-      <button class="btn act" id="fetch" title="Fetch all remotes"><svg class="ic" viewBox="0 0 16 16"><path d="M13 8a5 5 0 1 1-1.5-3.6M13 2.5V5h-2.5" fill="none" stroke="currentColor" stroke-width="1.6"/></svg><span>Fetch</span></button><button class="btn act caret" id="fetchMode" title="Auto-fetch">▾</button>
+      <button class="tbb" id="fetch"><svg class="ic" viewBox="0 0 16 16"><g class="mv spin"><path d="M13.5 8a5.5 5.5 0 0 1-9.9 3.3M2.5 8a5.5 5.5 0 0 1 9.9-3.3M12.6 1.8v3h-3M3.4 14.2v-3h3" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></g></svg><span class="tl"><b>Fetch</b><small id="fetchS"></small></span></button><button class="tbc" id="fetchMode" title="Auto-fetch">▾</button>
       <div class="menu" id="fetchMenu" hidden>
         <button data-every="0">Auto-fetch off</button>
         <button data-every="1">Auto-fetch every minute</button>
@@ -31,14 +31,14 @@
       </div>
     </div>
     <div class="split">
-      <button class="btn act" id="pull"><svg class="ic" viewBox="0 0 16 16"><path d="M8 2v10M3.5 8 8 12.5 12.5 8" fill="none" stroke="currentColor" stroke-width="1.6"/></svg><span>Pull</span><b class="badge" id="pullN"></b></button><button class="btn act caret" id="pullMode" title="Pull mode">▾</button>
+      <button class="tbb" id="pull"><svg class="ic" viewBox="0 0 16 16"><g class="mv down"><path d="M8 1.5v8M4.8 6.5 8 9.7l3.2-3.2" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></g><path d="M2.5 10.5v3h11v-3" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></svg><span class="tl"><b>Pull</b><small id="pullS"></small></span><span class="tbn" id="pullN"></span></button><button class="tbc" id="pullMode" title="Pull mode">▾</button>
       <div class="menu" id="pullMenu" hidden>
         <button data-mode="ff">Fast-forward only</button>
         <button data-mode="merge">Merge</button>
         <button data-mode="rebase">Rebase</button>
       </div>
     </div>
-    <button class="btn act" id="push"><svg class="ic" viewBox="0 0 16 16"><path d="M8 14V4M3.5 8 8 3.5 12.5 8" fill="none" stroke="currentColor" stroke-width="1.6"/></svg><span>Push</span><b class="badge" id="pushN"></b></button>
+    <button class="tbb" id="push"><svg class="ic" viewBox="0 0 16 16"><g class="mv up"><path d="M8 9.5v-8M4.8 4.7 8 1.5l3.2 3.2" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></g><path d="M2.5 10.5v3h11v-3" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></svg><span class="tl"><b>Push</b><small id="pushS"></small></span><span class="tbn" id="pushN"></span></button>
   </div>
  <div class="hr">
   <span id="count" class="mut"></span>

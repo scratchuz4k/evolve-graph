@@ -718,6 +718,16 @@ async function smokeRun(W) {
         fs.writeFileSync(path.join(process.env.GG_SMOKE_SHOT, `drawer-${SMOKE.indexOf(p)}-${tree ? 'tree' : 'list'}.png`), img.toPNG());
         if (tree) await R.view.webContents.executeJavaScript(`document.querySelector('#detail [data-dact="tree"]')?.click()`);
       }
+      // toolbar states the repo may not be in: fetching, commits to pull, commits to push (shown, not real)
+      await R.view.webContents.executeJavaScript(`(() => {
+        const q = s => document.querySelector(s);
+        q('#fetch').classList.add('busy'); q('#fetchS').textContent = 'Fetching…';
+        q('#pull').classList.add('hot'); q('#pullN').textContent = '3';
+        q('#push').classList.add('hot'); q('#pushN').textContent = '12';
+      })()`);
+      await sleep(300);
+      const img = await R.view.webContents.capturePage();
+      fs.writeFileSync(path.join(process.env.GG_SMOKE_SHOT, `toolbar-${SMOKE.indexOf(p)}-states.png`), img.toPNG());
     }
     if (R.errors.length || !pg.drawerOk) failed = true;
     lines.push(`SMOKE ${R.errors.length || !pg.drawerOk ? 'FAIL' : 'OK'} [${p}] side=${locate(p).side} rows=${pg.rows} sidebar=${pg.side} homeButton=${pg.home} drawer: ${pg.drawer}`,

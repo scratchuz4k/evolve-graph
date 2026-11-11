@@ -766,28 +766,41 @@ function renderActions() {
   box.hidden = !st || st.readOnly;
   if (box.hidden) return;
   const cur = S.refs.find(r => r.type === 'branch' && r.current);
-  const busy = S.busy, label = { fetch: 'Fetching…', pull: 'Pulling…', push: 'Pushing…' };
-  for (const id of ['fetch', 'pull', 'push']) {
+  const busy = S.busy, n = (k, w) => `${k} commit${k == 1 ? '' : 's'} ${w}`;
+  // each button: status line under its name, tint + count bubble when there is something to do
+  const set = (id, sub, { hot = false, warn = false, count = 0, title = '' } = {}) => {
     const b = $('#' + id);
     b.disabled = !!busy;
-    b.querySelector('span').textContent = busy === id ? label[id] : id[0].toUpperCase() + id.slice(1);
-  }
+    b.classList.toggle('busy', busy === id);
+    b.classList.toggle('hot', hot && busy !== id);
+    b.classList.toggle('warn', warn);
+    $('#' + id + 'S').textContent = busy === id ? { fetch: 'Fetching…', pull: 'Pulling…', push: 'Pushing…' }[id] : sub;
+    if ($('#' + id + 'N')) $('#' + id + 'N').textContent = count && busy !== id ? count : '';
+    b.title = title;
+  };
   $('#pullMode').disabled = !!busy;
   $('#fetchMode').disabled = !!busy;
   const ago = st.lastFetch ? rel(st.lastFetch) : 'never';
-  $('#fetch').title = `Fetch all remotes · last fetch ${ago}`
-    + (S.autoFetch ? ` · auto every ${S.autoFetch} min${S.autoFetchFailed ? ' (paused after an error)' : ''}` : ' · auto-fetch off');
+  set('fetch', S.autoFetchFailed ? 'auto-fetch paused' : st.lastFetch ? ago : 'never fetched', {
+    warn: S.autoFetchFailed,
+    title: `Fetch all remotes · last fetch ${ago}`
+      + (S.autoFetch ? ` · auto every ${S.autoFetch} min${S.autoFetchFailed ? ' (paused after an error: click to retry)' : ''}` : ' · auto-fetch off'),
+  });
   document.querySelectorAll('#fetchMenu button').forEach(b => b.classList.toggle('on', +b.dataset.every === S.autoFetch));
-  $('#pullN').textContent = cur && cur.behind ? '↓' + cur.behind : '';
-  $('#pushN').textContent = cur && cur.ahead ? '↑' + cur.ahead : '';
   const modes = { ff: 'fast-forward only', merge: 'merge', rebase: 'rebase' };
-  $('#pull').title = cur && cur.gone ? `${cur.upstream} was deleted on the remote: nothing to pull`
-    : cur && !cur.upstream ? `${cur.short} has no upstream: nothing to pull`
-      : `Pull (${modes[S.pullMode]})` + (cur && cur.behind ? ` · ${cur.behind} commit${cur.behind == 1 ? '' : 's'} behind` : '');
-  $('#pullN').textContent = cur && cur.gone ? '!' : $('#pullN').textContent;
-  $('#pullN').classList.toggle('warn', !!(cur && cur.gone));
-  $('#push').title = !cur ? 'Push' : !cur.upstream || cur.gone ? `Push and publish ${cur.short}`
-    : `Push to ${cur.upstream}` + (cur.ahead ? ` · ${cur.ahead} commit${cur.ahead == 1 ? '' : 's'} ahead` : '');
+  if (!cur) set('pull', 'no branch', { title: 'No branch checked out' });
+  else if (cur.gone) set('pull', 'upstream deleted', { warn: true, title: `${cur.upstream} was deleted on the remote: nothing to pull` });
+  else if (!cur.upstream) set('pull', 'no upstream', { title: `${cur.short} has no upstream: nothing to pull` });
+  else set('pull', cur.upstream, {
+    hot: !!cur.behind, count: cur.behind,
+    title: `Pull from ${cur.upstream} (${modes[S.pullMode]})` + (cur.behind ? ` · ${n(cur.behind, 'behind')}` : ' · up to date'),
+  });
+  if (!cur) set('push', 'no branch', { title: 'No branch checked out' });
+  else if (!cur.upstream || cur.gone) set('push', 'publish branch', { hot: true, title: `Push and publish ${cur.short}` });
+  else set('push', cur.upstream, {
+    hot: !!cur.ahead, count: cur.ahead,
+    title: `Push to ${cur.upstream}` + (cur.ahead ? ` · ${n(cur.ahead, 'ahead')}` : ' · nothing to push'),
+  });
   document.querySelectorAll('#pullMenu button').forEach(b => b.classList.toggle('on', b.dataset.mode === S.pullMode));
   updateCommitBox();
   if (isConflictOpen()) updateConflictBar();
@@ -1180,6 +1193,7 @@ $('#fetchMenu').addEventListener('click', e => {
   setAutoFetch(+b.dataset.every);
 });
 setInterval(autoFetchTick, 20000);
+setInterval(() => { if (!document.hidden && S.state) renderActions(); }, 30000); // keeps "2m ago" current
 setTimeout(autoFetchTick, 4000); // soon after opening, if the last fetch is old
 document.addEventListener('click', e => {
   if (!e.target.closest('.split')) { $('#pullMenu').hidden = true; $('#fetchMenu').hidden = true; }

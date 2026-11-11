@@ -61,15 +61,40 @@ input[type=checkbox] { width: auto; margin: 0; accent-color: var(--acc) }
 .mut { color: var(--mut) }
 
 /* fetch / pull / push */
-.actions { display: flex; align-items: center; gap: 6px; flex: none }
-.btn.act { display: inline-flex; align-items: center; gap: 5px; white-space: nowrap }
-.btn.act .ic { width: 14px; height: 14px }
-.badge { font-size: 11px; color: var(--acc); font-weight: 700 }
-.badge:empty { display: none }
-.badge.warn { color: #e2b340 }
+/* one toolbar: icon + name + live status line (last fetch, upstream), count bubble when there's work */
+.actions { display: flex; flex: none }
+.actions[hidden] { display: none }
+.tb { align-items: stretch; gap: 6px; height: 36px } /* flat: only hover shows a background */
 .split { position: relative; display: inline-flex }
-.split > .btn:first-child { border-radius: 6px 0 0 6px }
-.split > .caret { border-radius: 0 6px 6px 0; border-left: 0; padding: 4px 6px; font-size: 10px }
+.tbb {
+  position: relative; display: flex; align-items: center; gap: 9px; min-width: 96px; padding: 0 12px 0 10px;
+  background: none; border: 0; border-radius: 7px; color: var(--fg); font: inherit; cursor: pointer; text-align: left; white-space: nowrap;
+}
+.tbb .ic { width: 18px; height: 18px; color: var(--mut); transition: color .15s }
+.tl { display: flex; flex-direction: column; line-height: 1.2; min-width: 0 }
+.tl b { font-size: 12.5px; font-weight: 600 }
+.tl small { font-size: 10.5px; color: var(--mut); max-width: 130px; overflow: hidden; text-overflow: ellipsis }
+.tbc { width: 20px; padding: 0; background: none; border: 0; border-radius: 6px; color: var(--mut); font-size: 10px; cursor: pointer }
+.split > .tbb { padding-right: 6px; min-width: 0 } /* its ▾ sits right next to it */
+.tbb:hover:not(:disabled), .tbc:hover:not(:disabled) { background: var(--hov) }
+.tbb:hover:not(:disabled) .ic { color: var(--fg) }
+.tbc:hover:not(:disabled) { color: var(--fg) }
+.tbb:disabled, .tbc:disabled { cursor: default }
+.tbb:disabled:not(.busy) .tl, .tbb:disabled:not(.busy) .ic, .tbc:disabled { opacity: .5 }
+/* something to pull / push: accent icon and status, count bubble */
+.tbb.hot .ic, .tbb.hot small { color: var(--acc) }
+.tbb.warn small { color: #e2b340 }
+.tbn { min-width: 18px; height: 18px; padding: 0 5px; border-radius: 9px; background: var(--acc); color: #fff; font-size: 11px; font-weight: 700; line-height: 18px; text-align: center }
+.tbn:empty { display: none }
+/* running: the arrows move */
+.tbb.busy .ic { color: var(--acc) }
+.tbb.busy .spin { animation: tbspin 1s linear infinite; transform-origin: 8px 8px }
+.tbb.busy .down { animation: tbdown .9s ease-in-out infinite }
+.tbb.busy .up { animation: tbup .9s ease-in-out infinite }
+@keyframes tbspin { to { transform: rotate(360deg) } }
+@keyframes tbdown { 50% { transform: translateY(2px) } }
+@keyframes tbup { 50% { transform: translateY(-2px) } }
+@media (prefers-reduced-motion: reduce) { .tbb.busy .mv { animation: none } }
 .menu { position: absolute; top: calc(100% + 4px); left: 0; z-index: 20; min-width: 180px; padding: 4px; background: var(--panel); border: 1px solid var(--line); border-radius: 6px; box-shadow: 0 8px 24px rgba(0,0,0,.35) }
 .menu[hidden] { display: none }
 .menu button { display: block; width: 100%; padding: 6px 10px 6px 24px; text-align: left; background: none; border: 0; border-radius: 4px; color: var(--fg); font: inherit; cursor: pointer; position: relative }
