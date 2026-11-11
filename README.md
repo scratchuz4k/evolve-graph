@@ -320,7 +320,10 @@ npm run shortcut     # adds "evolve-graph" to the Start menu (remove: scripts\in
   `web/` changes. Changes to `desktop/*` need **View → Restart App** (Ctrl+Alt+R).
 - State (Home list, recent repos, window size) is in `%APPDATA%\evolve-graph\state.json`. The
   app used to be called git-graph: on first run its `%APPDATA%\git-graph\state.json` (Home list,
-  integrations) is copied over.
+  integrations) is copied over. Its saved tokens were encrypted with git-graph's key (in that
+  folder's `Local State`), so they're read with it once and saved again with evolve-graph's
+  (`desktop/legacy-token.js`); one that still can't be read shows as not connected, with the
+  site and email filled in for signing in again.
 - Smoke test, on throwaway repositories (not your real ones):
   `wsl python3 tests/smoke_fixture.py /tmp/gg-smoke`, `python tests/smoke_fixture.py $env:TEMP\gg-smoke`, then
   `$env:GG_SMOKE="\\wsl.localhost\Ubuntu\tmp\gg-smoke\work;$env:TEMP\gg-smoke\work"; npx electron .`
@@ -396,7 +399,7 @@ desktop/start.*    welcome / loading / error screen
 desktop/build/icon.ico
 desktop/scripts/install-shortcut.ps1
 scripts/make_icons.py   renders PNG + ICO icons (npm run icons)
-tests/             test_server.py (unittest); layout, conflict, github, github-pulls, github-ci, jira, open .test.js (node:test)
+tests/             test_server.py (unittest); layout, conflict, github, github-pulls, github-ci, legacy-token, jira, open .test.js (node:test)
 ```
 
 ## API

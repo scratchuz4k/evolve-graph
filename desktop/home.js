@@ -326,10 +326,11 @@ function jiraCard(st) {
     ? `<div>Signed in as <b>${esc(j.name)}</b> <span class="mut">${esc(j.email)}</span> on <a class="help" href="${esc(j.site)}" target="_blank" style="color:var(--acc)">${esc(j.site.replace('https://', ''))}</a>.</div>`
       + '<div class="help">Your open issues show on Home, and a repository shows the issue of its checked-out branch. The API token is stored encrypted by Windows for your user account; Disconnect deletes it '
       + '(revoke it on <a href="https://id.atlassian.com/manage-profile/security/api-tokens" target="_blank">id.atlassian.com</a> too if you like).</div>'
-    : '<div class="help">Jira Cloud with your Atlassian email and an API token: it sees what you see in Jira, no admin approval needed. '
+    : (j.lost ? '<div class="err" style="margin-bottom:8px">The saved API token can\'t be read any more (it was saved before the app was renamed). Paste it again to reconnect.</div>' : '')
+      + '<div class="help">Jira Cloud with your Atlassian email and an API token: it sees what you see in Jira, no admin approval needed. '
       + '<a href="https://id.atlassian.com/manage-profile/security/api-tokens" target="_blank">Create an API token</a> (Security → API tokens → <b>Create API token</b>), then paste it here. Stored encrypted by Windows.</div>'
-      + '<div class="two"><div class="field"><label for="jiSite">Site</label><input id="jiSite" placeholder="your-company.atlassian.net" autocomplete="off" spellcheck="false"></div>'
-      + '<div class="field"><label for="jiEmail">Email</label><input id="jiEmail" placeholder="you@company.com" autocomplete="off" spellcheck="false"></div></div>'
+      + `<div class="two"><div class="field"><label for="jiSite">Site</label><input id="jiSite" placeholder="your-company.atlassian.net" autocomplete="off" spellcheck="false" value="${esc(j.site || '')}"></div>`
+      + `<div class="field"><label for="jiEmail">Email</label><input id="jiEmail" placeholder="you@company.com" autocomplete="off" spellcheck="false" value="${esc(j.email || '')}"></div></div>`
       + '<div class="irow"><input id="jiTok" type="password" placeholder="API token" autocomplete="off" spellcheck="false"><button class="btn primary" id="jiOn">Connect</button></div>';
   const prefs = '<details id="jiPrefs"' + (IN.jiraPrefsOpen ? ' open' : '') + '><summary>Start work: branch names</summary><div class="dbody" style="padding:0">'
     + '<div class="help">Placeholders: <code class="bn">{key}</code> CPQ-571 · <code class="bn">{Summary}</code> summary as written · '

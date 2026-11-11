@@ -18,6 +18,7 @@ const path = require('node:path');
 const github = require('./github');
 const jira = require('./jira');
 const setupOpen = require('./launch');
+const { legacyDecryptor } = require('./legacy-token');
 
 const IS_WIN = process.platform === 'win32';
 const IS_MAC = process.platform === 'darwin';
@@ -55,6 +56,29 @@ function loadState() {
   delete state.session;
   if (!state.integrations || typeof state.integrations !== 'object') state.integrations = {};
   if (SMOKE) state.workspace = SMOKE.slice();
+  recoverTokens();
+}
+/** Whether safeStorage can read a saved token (it can't when it was saved with another key). */
+function readable(tokenB64) {
+  if (!tokenB64 || !safeStorage.isEncryptionAvailable()) return false;
+  try { safeStorage.decryptString(Buffer.from(tokenB64, 'base64')); return true; } catch { return false; }
+}
+/**
+ * Tokens copied from git-graph's app data were encrypted with that folder's key: read them with
+ * it once and save them encrypted with ours. Ones that still can't be read show as not connected.
+ */
+function recoverTokens() {
+  if (!IS_WIN || !safeStorage.isEncryptionAvailable()) return;
+  const saved = ['github', 'jira'].map(k => state.integrations[k]).filter(x => x && x.token && !readable(x.token));
+  if (!saved.length) return;
+  const decrypt = legacyDecryptor(path.join(app.getPath('appData'), 'git-graph', 'Local State'));
+  if (!decrypt) return;
+  let fixed = false;
+  for (const x of saved) {
+    const plain = decrypt(x.token);
+    if (plain) { x.token = safeStorage.encryptString(plain).toString('base64'); fixed = true; }
+  }
+  if (fixed) saveState();
 }
 function saveState() {
   if (SMOKE) return; // a smoke run must not change the user's lists
@@ -490,14 +514,17 @@ function integrationsStatus() {
   const g = state.integrations.github;
   return {
     encryption: safeStorage.isEncryptionAvailable(),
-    github: g && (g.token || g.method === 'git')
+    // a saved token that can't be decrypted any more counts as not connected (lost: sign in again)
+    github: g && (g.method === 'git' || readable(g.token))
       ? { connected: true, login: g.login, name: g.name, method: g.method || 'token' }
-      : { connected: false },
+      : { connected: false, lost: !!(g && g.token) },
     clientId: clientId(),
     deviceRunning: !!device,
-    jira: state.integrations.jira && state.integrations.jira.token
+    jira: state.integrations.jira && readable(state.integrations.jira.token)
       ? { connected: true, site: state.integrations.jira.site, email: state.integrations.jira.email, name: state.integrations.jira.name }
-      : { connected: false },
+      : state.integrations.jira && state.integrations.jira.token
+        ? { connected: false, lost: true, site: state.integrations.jira.site, email: state.integrations.jira.email }
+        : { connected: false },
     jiraPrefs: jiraPrefs(),
   };
 }
