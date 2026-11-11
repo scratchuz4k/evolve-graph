@@ -21,7 +21,8 @@ the branch that came in; click to jump), then the changed files.
 - **Pin** keeps it docked beside the graph instead of floating over it (opens on start).
 - **Folder tree** button: files grouped by folder (single-child chains like `a/b/c` share a
   row; click a folder to fold it). Applies to the working tree lists too. Remembered.
-- **Resize:** drag its left edge; double-click the edge to reset.
+- **Resize:** drag its left edge; double-click the edge to reset. The branch sidebar resizes the
+  same way from its right edge. Both widths are remembered.
 
 ## Git actions
 

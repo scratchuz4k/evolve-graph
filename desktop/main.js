@@ -686,6 +686,8 @@ async function smokeRun(W) {
       `(async () => {
         const wait = ms => new Promise(r => setTimeout(r, ms)), q = s => document.querySelector(s), b = document.body;
         const pg = { rows: document.querySelectorAll('#rows .row').length, side: document.querySelectorAll('#side .sb-item').length, home: !q('#home')?.hidden };
+        // the sidebar's resize edge sits on its right border
+        pg.sgrip = Math.abs(q('#sgrip').getBoundingClientRect().left + 4 - q('#side').getBoundingClientRect().right) < 2;
         // detail drawer: closed until a commit is clicked, file tree toggles, Esc closes it
         const before = b.classList.contains('drawer');
         q('#rows .row:not(.wip)[data-i]')?.click();
@@ -699,7 +701,8 @@ async function smokeRun(W) {
         document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
         pg.drawer = (before ? 'open-at-start ' : '') + (open ? 'opens' : 'NOT-OPEN') + ' files=' + files + ' tree=' + dirs + 'dirs/' + treeFiles + 'files'
           + (b.classList.contains('drawer') ? ' NOT-CLOSED' : ' esc-closes');
-        pg.drawerOk = !before && open && files === treeFiles && !b.classList.contains('drawer');
+        pg.drawerOk = !before && open && files === treeFiles && !b.classList.contains('drawer') && pg.sgrip;
+        if (!pg.sgrip) pg.drawer += ' SIDEBAR-GRIP-MISPLACED';
         return pg;
       })()`);
     if (process.env.GG_SMOKE_SHOT) {

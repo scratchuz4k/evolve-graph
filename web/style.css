@@ -29,7 +29,7 @@
 html, body { margin: 0; height: 100%; background: var(--bg); color: var(--fg); font: 13px/1.4 system-ui, -apple-system, "Segoe UI", sans-serif }
 code, .mono, .sh, .dt { font-family: ui-monospace, "Cascadia Code", Consolas, monospace }
 body {
-  --sw: 230px; --dw: 460px; --dwr: min(var(--dw), calc(100vw - 24px)); /* sidebar, drawer width */
+  --sw: var(--swu, 230px); --dw: 460px; /* --swu: width the user dragged the sidebar to */ --dwr: min(var(--dw), calc(100vw - 24px)); /* sidebar, drawer width */
   display: grid; grid-template-rows: 44px minmax(0,1fr); grid-template-columns: var(--sw) minmax(0,1fr) 0;
   grid-template-areas: "top top top" "side main dock"; overflow: hidden;
 }
@@ -41,7 +41,8 @@ header { grid-area: top; display: flex; align-items: center; gap: 12px; padding:
 .repo { display: flex; align-items: center; gap: 8px; min-width: 0; font-size: 14px }
 .repo b { white-space: nowrap }
 .pill { padding: 1px 8px; border-radius: 10px; background: var(--btn); color: var(--mut); font-size: 12px; white-space: nowrap }
-.search { flex: 1; display: flex; align-items: center; gap: 8px; max-width: 520px; margin-left: auto }
+#count { margin-left: auto; white-space: nowrap } /* count + search sit at the right end */
+.search { flex: 1; display: flex; align-items: center; gap: 8px; max-width: 520px }
 input, textarea { width: 100%; background: var(--bg); color: var(--fg); border: 1px solid var(--line); border-radius: 6px; padding: 5px 9px; font: inherit; outline: none }
 input:focus, textarea:focus { border-color: var(--acc) }
 textarea { resize: vertical; min-height: 64px; line-height: 1.45 }
@@ -88,6 +89,7 @@ input[type=checkbox] { width: auto; margin: 0; accent-color: var(--acc) }
 .pillbtn:disabled { cursor: default }
 .homebtn { padding: 4px 7px; display: inline-flex; align-items: center; margin-left: -4px }
 .homebtn .ic { width: 16px; height: 16px }
+.homebtn:not([hidden]) + .homebtn { margin-left: -8px } /* Home and Refresh sit together */
 .pill.op { color: #e2b340; border-color: color-mix(in srgb, #e2b340 50%, transparent) }
 
 /* merge / rebase in progress */
@@ -100,6 +102,8 @@ input[type=checkbox] { width: auto; margin: 0; accent-color: var(--acc) }
 /* sidebar */
 #side { grid-area: side; overflow: auto; border-right: 1px solid var(--line); background: var(--panel); padding: 8px 0 }
 #side .sf { padding: 0 8px 6px }
+#sgrip { position: fixed; top: 44px; bottom: 0; left: calc(var(--sw) - 4px); width: 7px; z-index: 4; cursor: col-resize }
+#sgrip:hover, body.resizing-side #sgrip { background: color-mix(in srgb, var(--acc) 45%, transparent) }
 #side details { margin-bottom: 4px }
 #side summary { cursor: pointer; padding: 4px 10px; font-weight: 600; font-size: 11px; text-transform: uppercase; letter-spacing: .05em; color: var(--mut); user-select: none }
 .cnt { float: right; font-weight: 400 }
@@ -159,7 +163,7 @@ body.drawer #drawer { transform: none; visibility: visible; transition: transfor
 body.pinned #drawer { box-shadow: none }
 body.resizing #drawer { transition: none }
 #dgrip { position: absolute; left: -3px; top: 0; bottom: 0; width: 7px; z-index: 4; cursor: col-resize }
-#dgrip:hover, body.resizing #dgrip { background: color-mix(in srgb, var(--acc) 45%, transparent) }
+#dgrip:hover, body.resizing-drawer #dgrip { background: color-mix(in srgb, var(--acc) 45%, transparent) }
 #detail { flex: 1; min-width: 0; overflow: auto }
 /* the diff / conflict views stay visible next to the floating drawer */
 body.drawer:not(.pinned) #diff, body.drawer:not(.pinned) #cedit { right: var(--dwr) }
@@ -323,10 +327,10 @@ body.drawer:not(.pinned) #diff, body.drawer:not(.pinned) #cedit { right: var(--d
 #toast { position: fixed; bottom: 16px; left: 50%; transform: translateX(-50%); background: var(--panel); border: 1px solid var(--line); padding: 8px 14px; border-radius: 6px; display: none; z-index: 9 }
 
 @media (max-width: 1200px) {
-  body { --sw: 200px }
+  body { --sw: var(--swu, 200px) }
   .cols { grid-template-columns: var(--gw, 60px) minmax(0,1fr) 130px 84px 0 }
 }
 @media (max-width: 900px) {
   body { --sw: 0px }
-  #side { display: none }
+  #side, #sgrip { display: none }
 }

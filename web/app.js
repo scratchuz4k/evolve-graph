@@ -22,6 +22,7 @@ const S = {
   drawer: false,
   pinned: (() => { try { return localStorage.getItem('gg:drawerPin') === '1'; } catch { return false; } })(),
   dw: (() => { try { return +localStorage.getItem('gg:drawerW') || 0; } catch { return 0; } })(),
+  sw: (() => { try { return +localStorage.getItem('gg:sideW') || 0; } catch { return 0; } })(), // branch sidebar, 0 = default
   fileTree: (() => { try { return localStorage.getItem('gg:fileTree') === '1'; } catch { return false; } })(),
   shut: new Set(), // collapsed folders in the file tree ("area:dir/path")
 };
@@ -275,6 +276,13 @@ function setDrawerWidth(w, save) {
   S.dw = Math.round(Math.max(340, Math.min(w, innerWidth - 320, 1100)));
   document.body.style.setProperty('--dw', S.dw + 'px');
   if (save) try { localStorage.setItem('gg:drawerW', String(S.dw)); } catch { /* storage unavailable */ }
+  schedule();
+}
+// Branch sidebar width (0 = default from the stylesheet)
+function setSideWidth(w, save) {
+  S.sw = w ? Math.round(Math.max(150, Math.min(w, innerWidth - 400, 700))) : 0;
+  if (S.sw) document.body.style.setProperty('--swu', S.sw + 'px'); else document.body.style.removeProperty('--swu');
+  if (save) try { S.sw ? localStorage.setItem('gg:sideW', String(S.sw)) : localStorage.removeItem('gg:sideW'); } catch { /* storage unavailable */ }
   schedule();
 }
 // top bar: what is shown, short hash + copy, file view, pin, close
@@ -1305,24 +1313,29 @@ let qt = 0;
 $('#q').addEventListener('input', () => { clearTimeout(qt); qt = setTimeout(() => doSearch(), 150); });
 $('#refresh').addEventListener('click', () => load());
 $('#dclose').addEventListener('click', closeDiff);
-// drag the drawer's left edge to resize it; double-click resets
-$('#dgrip').addEventListener('pointerdown', e => {
-  if (e.button !== 0) return;
-  e.preventDefault();
-  const g = e.currentTarget;
-  g.setPointerCapture(e.pointerId);
-  document.body.classList.add('resizing');
-  const move = ev => setDrawerWidth(innerWidth - ev.clientX);
-  const up = () => {
-    g.removeEventListener('pointermove', move);
-    g.removeEventListener('lostpointercapture', up);
-    document.body.classList.remove('resizing');
-    setDrawerWidth(S.dw, true);
-  };
-  g.addEventListener('pointermove', move);
-  g.addEventListener('lostpointercapture', up);
-});
+// drag an edge to resize: set(x) while dragging, done() once released
+function grip(el, cls, set, done) {
+  el.addEventListener('pointerdown', e => {
+    if (e.button !== 0) return;
+    e.preventDefault();
+    el.setPointerCapture(e.pointerId);
+    document.body.classList.add('resizing', cls);
+    const move = ev => set(ev.clientX);
+    const up = () => {
+      el.removeEventListener('pointermove', move);
+      el.removeEventListener('lostpointercapture', up);
+      document.body.classList.remove('resizing', cls);
+      done();
+    };
+    el.addEventListener('pointermove', move);
+    el.addEventListener('lostpointercapture', up);
+  });
+}
+// drawer: its left edge; sidebar: its right edge. Double-click resets.
+grip($('#dgrip'), 'resizing-drawer', x => setDrawerWidth(innerWidth - x), () => S.dw && setDrawerWidth(S.dw, true));
 $('#dgrip').addEventListener('dblclick', () => setDrawerWidth(460, true));
+grip($('#sgrip'), 'resizing-side', x => setSideWidth(x), () => setSideWidth(S.sw, true));
+$('#sgrip').addEventListener('dblclick', () => setSideWidth(0, true));
 document.addEventListener('keydown', e => {
   const inp = e.target.matches && e.target.matches('input,textarea');
   const msg = e.target.id === 'csum' || e.target.id === 'cdesc';
@@ -1383,8 +1396,6 @@ addEventListener('focus', poll);
 
 if (DESKTOP) {
   // The Electron shell owns the server (random port per window), so no service worker / install.
-  $('#open').hidden = false;
-  $('#open').addEventListener('click', () => window.gitGraph.openRepo());
   if (window.gitGraph.home) {
     $('#home').hidden = false;
     $('#home').addEventListener('click', () => window.gitGraph.home());
@@ -1406,6 +1417,7 @@ $('#install').addEventListener('click', async () => {
 addEventListener('appinstalled', () => { $('#install').hidden = true; toast('Installed. Find git-graph in your Start menu.'); });
 
 if (S.dw) setDrawerWidth(S.dw);
+if (S.sw) setSideWidth(S.sw);
 setDetailEmpty('Select a commit');
 applyDrawer();
 load(true);

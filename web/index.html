@@ -13,6 +13,7 @@
 <body>
 <header>
   <button id="home" class="btn homebtn" title="Home: all repositories (Ctrl+H)" hidden><svg class="ic" viewBox="0 0 16 16"><path d="M2 7.5 8 2.5l6 5M3.5 6.5V13.5h3.5v-4h2v4h3.5V6.5" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round"/></svg></button>
+  <button id="refresh" class="btn homebtn" title="Refresh (r)"><svg class="ic" viewBox="0 0 16 16"><path d="M13.2 6.2A5.3 5.3 0 0 0 3.4 5M2.8 9.8a5.3 5.3 0 0 0 9.8 1.2M3.2 2v3.2h3.2M12.8 14v-3.2H9.6" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round"/></svg></button>
   <div class="repo">
     <svg class="ic" viewBox="0 0 16 16" style="width:16px;height:16px"><circle cx="4" cy="3.5" r="2" fill="none" stroke="currentColor" stroke-width="1.5"/><circle cx="4" cy="12.5" r="2" fill="none" stroke="currentColor" stroke-width="1.5"/><circle cx="12" cy="5" r="2" fill="none" stroke="currentColor" stroke-width="1.5"/><path d="M4 5.5v5M12 7c0 3-8 2-8 3.5" fill="none" stroke="currentColor" stroke-width="1.5"/></svg>
     <b id="repo"></b><button id="branch" class="pill pillbtn" title="Switch branch"></button>
@@ -38,13 +39,12 @@
     </div>
     <button class="btn act" id="push"><svg class="ic" viewBox="0 0 16 16"><path d="M8 14V4M3.5 8 8 3.5 12.5 8" fill="none" stroke="currentColor" stroke-width="1.6"/></svg><span>Push</span><b class="badge" id="pushN"></b></button>
   </div>
-  <div class="search"><input id="q" placeholder="Search message, author, hash, ref   ( / )" autocomplete="off" spellcheck="false"><span id="qn"></span></div>
   <span id="count" class="mut"></span>
-  <button id="open" class="btn" title="Open another repository (Ctrl+O)" hidden>Open…</button>
+  <div class="search"><input id="q" placeholder="Search message, author, hash, ref   ( / )" autocomplete="off" spellcheck="false"><span id="qn"></span></div>
   <button id="install" class="btn" title="Install as an app" hidden>Install app</button>
-  <button id="refresh" class="btn" title="Refresh (r)">Refresh</button>
 </header>
 <aside id="side"></aside>
+<div id="sgrip" title="Drag to resize · double-click to reset"></div>
 <main id="main">
   <div id="colhead" class="cols"><div>Graph</div><div>Description</div><div>Author</div><div>Date</div><div>SHA</div></div>
   <div id="vp" tabindex="0"><div id="spacer"><svg id="graph"></svg><div id="rows"></div></div></div>
