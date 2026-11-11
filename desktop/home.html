@@ -130,10 +130,23 @@
   .menu button:hover { background: var(--hov) }
   .menu button.danger { color: var(--del) }
   .menu hr { border: 0; height: 1px; margin: 4px 6px; background: var(--line) }
-  /* dialogs: integrations, clone */
-  #dlg { position: fixed; inset: 0; z-index: 20; display: flex; align-items: flex-start; justify-content: center; padding: 60px 16px 16px; background: rgba(0,0,0,.45) }
+  /* side drawers (Integrations, Clone, Start work): slide in from the right, under the header */
+  #dlg { position: fixed; inset: 52px 0 0 0; z-index: 20; background: rgba(0,0,0,.32); animation: fadein .18s ease }
   #dlg[hidden] { display: none }
-  .dbox { width: min(720px, 100%); max-height: calc(100vh - 80px); display: flex; flex-direction: column; background: var(--panel); border: 1px solid var(--line); border-radius: 10px; box-shadow: 0 12px 40px rgba(0,0,0,.4) }
+  .dbox {
+    position: absolute; top: 0; right: 0; bottom: 0; width: min(580px, 100%); display: flex; flex-direction: column;
+    background: var(--panel); border-left: 1px solid var(--line); box-shadow: -14px 0 36px rgba(0,0,0,.38); animation: slidein .2s ease;
+  }
+  .dbox.wide { width: min(760px, 100%) }
+  #dlg.closing { animation: fadeout .16s ease forwards }
+  #dlg.closing .dbox { animation: slideout .16s ease forwards }
+  @keyframes slidein { from { transform: translateX(100%) } }
+  @keyframes slideout { to { transform: translateX(100%) } }
+  @keyframes fadein { from { background: transparent } }
+  @keyframes fadeout { to { background: transparent } }
+  @media (prefers-reduced-motion: reduce) { #dlg, .dbox { animation: none !important } }
+  .dbox > .dbody { flex: 1; padding-top: 14px }
+  .dbox .dhead { border-bottom: 1px solid var(--line); padding: 14px 16px }
   .dhead { display: flex; align-items: center; gap: 10px; padding: 14px 16px 10px }
   .dhead h3 { margin: 0; font-size: 16px; flex: 1 }
   .dx { border: 0; background: none; color: var(--mut); font-size: 20px; cursor: pointer; line-height: 1; padding: 2px 6px; border-radius: 4px }
@@ -142,7 +155,7 @@
   .dfoot { display: flex; align-items: center; gap: 8px; padding: 12px 16px; border-top: 1px solid var(--line) }
   .dfoot .sp { flex: 1 }
   /* Integrations: a tab per integration on the left */
-  .itabs { flex: 1; display: flex; min-height: 0; border-top: 1px solid var(--line) }
+  .itabs { flex: 1; display: flex; min-height: 0 }
   .itabs nav { flex: none; width: 190px; display: flex; flex-direction: column; gap: 2px; padding: 10px 8px; border-right: 1px solid var(--line) }
   .itabs > .dbody { flex: 1; min-width: 0; padding: 14px 16px }
   .itab { display: flex; align-items: center; gap: 10px; padding: 8px 10px; border: 0; border-radius: 6px; background: none; color: var(--fg); font: inherit; text-align: left; cursor: pointer }
@@ -165,7 +178,7 @@
   .irow { display: flex; gap: 8px }
   .irow input { flex: 1; width: auto }
   .err { color: var(--del); font-size: 12px; white-space: pre-wrap }
-  .seg { display: inline-flex; border: 1px solid var(--line); border-radius: 6px; overflow: hidden }
+  .seg { display: inline-flex; align-self: flex-start; border: 1px solid var(--line); border-radius: 6px; overflow: hidden }
   .seg button { border: 0; background: none; color: var(--mut); padding: 5px 14px; font: inherit; cursor: pointer }
   .seg button.on { background: var(--btn); color: var(--fg) }
   .rlist { border: 1px solid var(--line); border-radius: 8px; overflow: auto; height: min(340px, 42vh); background: var(--bg) }

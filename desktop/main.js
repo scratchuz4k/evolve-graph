@@ -774,7 +774,7 @@ async function smokeRun(W) {
     document.querySelector('#dlg [data-close]').click();
     document.getElementById('cloneBtn').click(); await wait(500);
     const modes = document.querySelectorAll('#dlg .seg button').length, form = !!document.getElementById('clName');
-    document.querySelector('#dlg [data-close]').click();
+    document.querySelector('#dlg [data-close]').click(); await wait(400); // the drawer slides out
     return { ints, modes, form, closed: document.getElementById('dlg').hidden };
   })()`);
   lines.push(`SMOKE DIALOGS integrations=${dlg.ints} cloneModes=${dlg.modes} cloneForm=${dlg.form} closed=${dlg.closed}`);
@@ -823,6 +823,8 @@ async function smokeRun(W) {
     return { branch: document.getElementById('swName') && document.getElementById('swName').value, repos: document.querySelectorAll('input[name=swRepo]').length };
   })()`);
   await shot('home-startwork.png');
+  await wc.executeJavaScript(`closeDialog(); openClone().then(() => true)`);
+  await shot('home-clone.png');
   await wc.executeJavaScript(`closeDialog(); openIntegrations(null, 'jira').then(() => { document.getElementById('jiPrefs').open = true; return true; })`);
   await shot('home-integrations.png');
   await wc.executeJavaScript(`closeDialog(); ISS.list = null; ISS.connected = null; GH.list = null; GH.connected = null; setView(window.__view); loadIssues(); true`);

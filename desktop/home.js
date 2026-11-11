@@ -150,16 +150,27 @@ $('grid').addEventListener('dragend', () => { dragPath = null; document.querySel
 // ------------------------------------------------------------------ dialogs
 
 let dlgLocked = false; // a clone is running: the dialog stays open
-function openDialog(html) {
-  $('dlg').querySelector('.dbox').innerHTML = html;
-  $('dlg').hidden = false;
+// One side drawer for Integrations, Clone and Start work. cls 'wide' for Integrations (tabs).
+function openDialog(html, cls = '') {
+  clearTimeout(closeDialog.t);
+  const d = $('dlg'), box = d.querySelector('.dbox');
+  d.classList.remove('closing');
+  box.className = 'dbox' + (cls ? ' ' + cls : '');
+  box.innerHTML = html;
+  d.hidden = false;
 }
 function closeDialog() {
-  if (dlgLocked) return;
+  if (dlgLocked || $('dlg').hidden) return;
   CL = null;
   SW = null;
-  $('dlg').hidden = true;
-  $('dlg').querySelector('.dbox').innerHTML = '';
+  const d = $('dlg');
+  d.classList.add('closing'); // slides out, then goes away
+  clearTimeout(closeDialog.t);
+  closeDialog.t = setTimeout(() => {
+    d.hidden = true;
+    d.classList.remove('closing');
+    d.querySelector('.dbox').innerHTML = '';
+  }, matchMedia('(prefers-reduced-motion: reduce)').matches ? 0 : 160);
 }
 $('dlg').addEventListener('mousedown', e => { if (e.target.id === 'dlg') closeDialog(); });
 $('dlg').addEventListener('click', e => { if (e.target.closest('[data-close]')) closeDialog(); });
@@ -223,7 +234,7 @@ function renderIntegrations(st) {
     + '<div class="itabs"><nav>'
     + tab('github', 'GitHub', g.connected, g.connected ? '@' + esc(g.login) : 'Clone your repositories')
     + tab('jira', 'Jira', st.jira.connected, st.jira.connected ? esc(st.jira.site.replace('https://', '')) : 'Issues and branches')
-    + `</nav><div class="dbody">${panel}</div></div>`);
+    + `</nav><div class="dbody">${panel}</div></div>`, 'wide');
   IN.error = '';
   document.querySelectorAll('.itab').forEach(b => b.addEventListener('click', async () => {
     IN.tab = b.dataset.tab;
