@@ -35,7 +35,7 @@ the branch that came in; click to jump), then the changed files.
   optional message. Stashes are listed in the sidebar: click to see the changes, double-click to
   apply, right-click for Apply / Pop / Drop. A stash that applies with conflicts uses the same
   conflict tools and is kept until you drop it.
-- **New branch:** header branch menu → **New branch…**, right-click a branch → **New branch from
+- **New branch:** right-click a branch → **New branch from
   X…**, or right-click a commit in the graph → **Create branch here…**. Optionally checks it out.
 - **Discard:** `↺` on a file in the `// WIP` panel, or **Discard all…**: back to the last commit,
   staged and unstaged; new untracked files are deleted. Asks first (and suggests Stash). Not
@@ -44,8 +44,7 @@ the branch that came in; click to jump), then the changed files.
 - **Pull mode** (▾ next to Pull): fast-forward only (default), merge, or rebase. Remembered.
 - **Push** on a branch without an upstream asks first, then pushes with `-u` to the branch's
   push remote, `remote.pushDefault`, or `origin`.
-- **Switch branch:** click the branch name next to the repo name for a list of local branches,
-  or double-click a branch in the sidebar. Double-clicking a **remote** branch (e.g.
+- **Switch branch:** double-click a branch in the sidebar (or right-click → Check out). Double-clicking a **remote** branch (e.g.
   `origin/feature`) checks it out as a local branch that tracks it (`git switch -c feature
   --track origin/feature`), or switches to that local branch if it already exists. Uncommitted
   changes come along when they don't conflict; otherwise git refuses and nothing changes.
@@ -53,8 +52,8 @@ the branch that came in; click to jump), then the changed files.
   from origin/…** (any other local branch, updated without switching to it), Merge, Copy name.
 - **Merge:** right-click a local or remote branch → **Merge X into <current>** (plain
   `git merge`: fast-forwards when possible, otherwise a merge commit). Follows Skip hooks.
-- **Drag and drop:** drag a branch (local or remote) from the sidebar onto a local branch, or
-  onto the branch name in the header. Dropping on the current branch offers **Merge X into it**;
+- **Drag and drop:** drag a branch (local or remote) from the sidebar onto a local branch
+  in the sidebar. Dropping on the current branch offers **Merge X into it**;
   dropping on another branch offers **Check out Y and merge X into it**. Same failsafes and
   confirmation as Merge.
 - **Delete a local branch:** right-click → **Delete X…** (not the checked-out branch). Asks
