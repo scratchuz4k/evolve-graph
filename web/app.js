@@ -15,7 +15,7 @@ const S = {
   busy: null, // name of the running write action (one at a time)
   draft: { summary: '', desc: '', amend: false }, // commit message survives refreshes
   pullMode: (() => { try { return localStorage.getItem('gg:pullMode') || 'ff'; } catch { return 'ff'; } })(),
-  autoFetch: (() => { try { const v = localStorage.getItem('gg:autoFetch'); return v === null ? 5 : +v; } catch { return 5; } })(), // minutes, 0 = off
+  autoFetch: 5, // minutes between automatic fetches
   autoFetchFailed: false, // paused after a failure until a manual Fetch works
   stashes: [],
   // detail drawer: open/closed, pinned beside the graph (else it floats over it), width, files as a tree
@@ -537,12 +537,6 @@ async function autoFetchTick() {
     await load();
   }
 }
-function setAutoFetch(min) {
-  S.autoFetch = min;
-  try { localStorage.setItem('gg:autoFetch', String(min)); } catch { /* storage unavailable */ }
-  renderActions();
-  autoFetchTick();
-}
 const doPull = () => runAction('pull', 'Pull', () => post('/api/pull', { mode: S.pullMode }));
 const doPush = () => runAction('push', 'Push', async () => {
   const r = await post('/api/push');
@@ -779,14 +773,12 @@ function renderActions() {
     b.title = title;
   };
   $('#pullMode').disabled = !!busy;
-  $('#fetchMode').disabled = !!busy;
   const ago = st.lastFetch ? rel(st.lastFetch) : 'never';
   set('fetch', S.autoFetchFailed ? 'auto-fetch paused' : st.lastFetch ? ago : 'never fetched', {
     warn: S.autoFetchFailed,
     title: `Fetch all remotes · last fetch ${ago}`
-      + (S.autoFetch ? ` · auto every ${S.autoFetch} min${S.autoFetchFailed ? ' (paused after an error: click to retry)' : ''}` : ' · auto-fetch off'),
+      + ` · auto every ${S.autoFetch} min${S.autoFetchFailed ? ' (paused after an error: click to retry)' : ''}`,
   });
-  document.querySelectorAll('#fetchMenu button').forEach(b => b.classList.toggle('on', +b.dataset.every === S.autoFetch));
   const modes = { ff: 'fast-forward only', merge: 'merge', rebase: 'rebase' };
   if (!cur) set('pull', 'no branch', { title: 'No branch checked out' });
   else if (cur.gone) set('pull', 'upstream deleted', { warn: true, title: `${cur.upstream} was deleted on the remote: nothing to pull` });
@@ -1175,7 +1167,7 @@ $('#detail').addEventListener('change', e => {
 $('#fetch').addEventListener('click', doFetch);
 $('#pull').addEventListener('click', doPull);
 $('#push').addEventListener('click', doPush);
-$('#pullMode').addEventListener('click', e => { e.stopPropagation(); $('#fetchMenu').hidden = true; $('#pullMenu').hidden = !$('#pullMenu').hidden; });
+$('#pullMode').addEventListener('click', e => { e.stopPropagation(); $('#pullMenu').hidden = !$('#pullMenu').hidden; });
 $('#pullMenu').addEventListener('click', e => {
   const b = e.target.closest('[data-mode]');
   if (!b) return;
@@ -1185,18 +1177,11 @@ $('#pullMenu').addEventListener('click', e => {
   renderActions();
   doPull();
 });
-$('#fetchMode').addEventListener('click', e => { e.stopPropagation(); $('#pullMenu').hidden = true; $('#fetchMenu').hidden = !$('#fetchMenu').hidden; });
-$('#fetchMenu').addEventListener('click', e => {
-  const b = e.target.closest('[data-every]');
-  if (!b) return;
-  $('#fetchMenu').hidden = true;
-  setAutoFetch(+b.dataset.every);
-});
 setInterval(autoFetchTick, 20000);
 setInterval(() => { if (!document.hidden && S.state) renderActions(); }, 30000); // keeps "2m ago" current
 setTimeout(autoFetchTick, 4000); // soon after opening, if the last fetch is old
 document.addEventListener('click', e => {
-  if (!e.target.closest('.split')) { $('#pullMenu').hidden = true; $('#fetchMenu').hidden = true; }
+  if (!e.target.closest('.split')) $('#pullMenu').hidden = true;
 });
 $('#cbody').addEventListener('click', e => {
   const blk = e.target.closest('.cblock');
@@ -1342,7 +1327,7 @@ document.addEventListener('keydown', e => {
   if (e.key === 'Escape') {
     if (!$('#ctx').hidden) { hideMenu(); return; }
     if (isConflictOpen()) { if (inp) e.target.blur(); else closeConflict(); return; } // Esc in a text box only leaves it
-    if (!$('#pullMenu').hidden || !$('#fetchMenu').hidden) { $('#pullMenu').hidden = true; $('#fetchMenu').hidden = true; return; }
+    if (!$('#pullMenu').hidden) { $('#pullMenu').hidden = true; return; }
     if (!$('#diff').hidden) return closeDiff();
     if (msg) { e.target.blur(); return; } // never wipe a commit message
     if (e.target.id === 'q' || e.target.id === 'sbq') {

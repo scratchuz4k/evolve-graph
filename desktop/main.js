@@ -724,6 +724,7 @@ async function smokeRun(W) {
         q('#fetch').classList.add('busy'); q('#fetchS').textContent = 'Fetching…';
         q('#pull').classList.add('hot'); q('#pullN').textContent = '3';
         q('#push').classList.add('hot'); q('#pushN').textContent = '12';
+        q('#pullMenu').hidden = false; // shows the pull mode menu (checkmark) in the same shot
       })()`);
       await sleep(300);
       const img = await R.view.webContents.capturePage();

@@ -30,7 +30,7 @@ the branch that came in; click to jump), then the changed files.
   when the last fetch was, and the upstream Pull / Push use (or "no upstream", "publish
   branch", "upstream deleted"). A blue count shows how many commits there are to pull or push;
   while one runs its arrows move.
-- **Auto-fetch** (▾ next to Fetch): off / every 1, 5 (default), 15 or 30 minutes. It runs when
+- **Auto-fetch** every 5 minutes. It runs when
   the last fetch (FETCH_HEAD's time) is older than that, only while the window is visible, and
   pauses after an error until a manual Fetch works. Keeps ↓ badges and the merge check current.
 - **Stash:** in the `// WIP` panel, **Stash** saves all changes (untracked files too) with an
