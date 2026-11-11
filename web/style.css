@@ -83,6 +83,8 @@ input[type=checkbox] { width: auto; margin: 0; accent-color: var(--acc) }
 .pillbtn::after { content: ' ▾'; font-size: 9px }
 .pillbtn:hover:not(:disabled) { border-color: var(--acc); color: var(--fg) }
 .pillbtn:disabled { cursor: default }
+.homebtn { padding: 4px 7px; display: inline-flex; align-items: center; margin-left: -4px }
+.homebtn .ic { width: 16px; height: 16px }
 .pill.op { color: #e2b340; border-color: color-mix(in srgb, #e2b340 50%, transparent) }
 
 /* merge / rebase in progress */

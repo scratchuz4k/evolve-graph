@@ -3,9 +3,9 @@
 Local, GitKraken-style commit graph viewer with the basic git actions: stage, commit, fetch,
 pull, push.
 
-- **Desktop app (Electron, Windows):** tabs, one repository per tab, mixing WSL and Windows
-  repos. Each tab starts its own server next to the repo's files (in WSL, or on Windows), so
-  git always runs at native speed and reports status correctly.
+- **Desktop app (Electron, Windows):** a Home overview of all your repositories (WSL and Windows
+  mixed) and the full git UI for the one you open. Each repository's server runs next to its
+  files (in WSL, or on Windows), so git always runs at native speed and reports status correctly.
 - **Server + browser:** a small Python server runs plain `git` commands and serves the web UI
   on `127.0.0.1`. No dependencies beyond Python 3.8+ and git.
 
@@ -95,28 +95,37 @@ npm start            # or: npm run dev
 npm run shortcut     # adds "git-graph" to the Start menu (remove: scripts\install-shortcut.ps1 -Uninstall)
 ```
 
-**Tabs**
-- Each tab is one repository with its own server, started next to the files:
+**Home**
+- The app opens on **Home**: one card per repository with its branch, ↓ behind / ↑ ahead,
+  uncommitted changes, stashes, merge/rebase in progress and conflicts, the last commit and when
+  it was last fetched. Cards needing attention get a yellow (merge, conflicts) or red (can't
+  read) border. `WSL` / `WIN` says where git runs for it.
+- Click a card to open the repository (middle-click: in a new window). The **⌂** button in the
+  repository header or **Ctrl+H** goes back to Home.
+- **Add repository…** puts a repo on Home; opening one with Ctrl+O adds it too. **⋯** on a card:
+  Open, Open in new window, Show in Explorer, Remove from Home (the files stay). Drag cards to
+  reorder; **/** filters by name, path or branch.
+- **Fetch all** runs `git fetch --all --prune` in every repo (3 at a time); cards update as each
+  finishes. Home refreshes itself when you come back to it and every minute while it's focused.
+- Card status comes from one-shot `server.py --status` runs (one process per WSL distro / one on
+  Windows), so Home doesn't keep servers running.
+
+**Opening repositories**
+- Each opened repository gets its own server, started next to the files:
   `\\wsl.localhost\<distro>\…` → `wsl.exe -d <distro> -- python3 server.py`, a drive path like
-  `D:\…` → `python server.py` with Git for Windows. The tab shows `WSL` or `WIN`.
-- **Ctrl+T** / **+** new tab (welcome screen with Open and the recent list), **Ctrl+O** open a
-  repository (in a new tab, or in the current one if it's empty; switches to it if it's
-  already open), **Ctrl+W** or middle-click close (the last tab closes the window),
-  **Ctrl+Tab** / **Ctrl+Shift+Tab** (or Ctrl+PgDn / PgUp) cycle, **Ctrl+1…9** jump. Drag tabs to
-  reorder. A dot on the tab: spinner = starting, yellow = merge/rebase in progress, red = failed.
-- Each tab keeps its own page: switching is instant and keeps scroll, selection, the commit
-  message and an open conflict editor.
-- Open tabs come back on the next start; only the active one starts its server right away, the
-  others when you first click them.
-- Closing a tab closes its server's stdin and the server exits (WSL or Windows): nothing keeps
-  running. **New Window** (Ctrl+Shift+N) for side by side.
+  `D:\…` → `python server.py` with Git for Windows.
+- The last 3 repositories you opened stay loaded, so going back to them from Home is instant and
+  keeps scroll, selection, the commit message and an open conflict editor. Older ones are closed
+  (their server stops) and reload in about a second when opened again.
+- Closing a window stops its servers (their stdin closes and they exit): nothing keeps running.
+  **New Window** (Ctrl+Shift+N) for side by side.
 - `npm run dev` passes `--dev` to the servers: they restart on `.py` changes and pages reload on
-  `web/` changes. Changes to `desktop/*.js` need **View → Restart App** (Ctrl+Alt+R).
-- State (recent repos, open tabs, window size) is in `%APPDATA%\git-graph\state.json`.
+  `web/` changes. Changes to `desktop/*` need **View → Restart App** (Ctrl+Alt+R).
+- State (Home list, recent repos, window size) is in `%APPDATA%\git-graph\state.json`.
 - Smoke test: `$env:GG_SMOKE='\\wsl.localhost\Ubuntu\home\you\repo;D:\some\repo'; npx electron .`
-  opens each repo in a tab, lets the pages load, prints one `SMOKE OK … side=wsl|windows rows=…`
-  line per tab (or `SMOKE FAIL` plus every console error) and the tab bar, then quits with exit
-  code 0 / 1. It doesn't touch your saved tabs or recent list.
+  puts those repos on Home, waits for their cards, opens each, prints `SMOKE HOME …` (card text)
+  and one `SMOKE OK … side=wsl|windows rows=…` line per repo (or `SMOKE FAIL` plus every console
+  error), then quits with exit code 0 / 1. It doesn't touch your saved Home list.
 
 If `node_modules\electron\dist\electron.exe` is missing after `npm install`, run
 `node node_modules/electron/install.js` (the postinstall script does this).
@@ -161,9 +170,9 @@ web/layout.js      lane algorithm (pure function, unit tested)
 web/conflict.js    conflict-marker parser for the conflict editor (unit tested)
 web/sw.js          service worker for the browser install (not used in Electron)
 web/manifest.webmanifest, web/icon*.{svg,png}
-desktop/main.js    Electron main: windows, tabs (one view + one server per tab), menu
-desktop/preload.js window.gitGraph API for pages (open repo, recent list, report to tab bar)
-desktop/tabs.*     tab bar page + its preload (tabs-preload.js)
+desktop/main.js    Electron main: windows, Home, repo views (one server each), status runs, menu
+desktop/preload.js window.gitGraph (all pages) and window.homeApi (Home only) bridges
+desktop/home.*     Home: repository cards, Fetch all, add / remove / reorder
 desktop/start.*    welcome / loading / error screen
 desktop/build/icon.ico
 desktop/scripts/install-shortcut.ps1
@@ -225,7 +234,8 @@ POSTs need the header `X-Git-Graph: 1`, return `{ok, output}`, or `{error}` with
 ## Ideas
 
 - Packaged installer (electron-builder) so it doesn't need `npm install`
-- Drag a tab out into its own window
+- Jira on Home: issues assigned to you next to the repositories, branch from an issue
+- Quick switch between repositories (Ctrl+P) without going through Home
 - Avatars (Gravatar or GitHub)
 - Stash entries in the graph
 - File tree view in the detail panel

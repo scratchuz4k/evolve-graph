@@ -1,0 +1,95 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src file:; style-src 'unsafe-inline'; img-src file:">
+<title>git-graph</title>
+<style>
+  :root {
+    --bg: #1b1d23; --panel: #21242b; --line: #33373f; --fg: #d7dae0; --mut: #8a909c; --acc: #4ea1ff; --hov: #262b34;
+    --add: #57c785; --del: #f06a6a; --warn: #e2b340; --btn: #2b2f38;
+    --sb: rgba(255,255,255,.13); --sbh: rgba(255,255,255,.26);
+  }
+  @media (prefers-color-scheme: light) {
+    :root {
+      --bg: #fff; --panel: #f6f7f9; --line: #dde0e5; --fg: #1f2328; --mut: #656d76; --acc: #0969da; --hov: #eef1f5;
+      --add: #1a7f37; --del: #cf222e; --warn: #9a6700; --btn: #eceff3; --sb: rgba(0,0,0,.16); --sbh: rgba(0,0,0,.32);
+    }
+  }
+  * { box-sizing: border-box }
+  html, body { margin: 0; height: 100%; background: var(--bg); color: var(--fg); font: 13px/1.45 system-ui, -apple-system, "Segoe UI", sans-serif }
+  ::-webkit-scrollbar { width: 10px; height: 10px }
+  ::-webkit-scrollbar-track, ::-webkit-scrollbar-corner { background: transparent }
+  ::-webkit-scrollbar-thumb { background-color: var(--sb); background-clip: padding-box; border: 2px solid transparent; border-radius: 10px; min-height: 36px }
+  ::-webkit-scrollbar-thumb:hover { background-color: var(--sbh) }
+  body { display: flex; flex-direction: column }
+  header { flex: none; display: flex; align-items: center; gap: 12px; height: 52px; padding: 0 20px; border-bottom: 1px solid var(--line); background: var(--panel) }
+  header h1 { margin: 0; font-size: 15px; font-weight: 600; display: flex; align-items: center; gap: 10px }
+  header .sp { flex: 1 }
+  .mut { color: var(--mut) }
+  .btn { display: inline-flex; align-items: center; gap: 6px; background: var(--btn); color: var(--fg); border: 1px solid var(--line); border-radius: 6px; padding: 5px 12px; font: inherit; cursor: pointer; white-space: nowrap }
+  .btn:hover:not(:disabled) { border-color: var(--acc) }
+  .btn:disabled { opacity: .55; cursor: default }
+  .btn.primary { background: var(--acc); border-color: var(--acc); color: #fff; font-weight: 600 }
+  input { background: var(--bg); color: var(--fg); border: 1px solid var(--line); border-radius: 6px; padding: 5px 9px; font: inherit; outline: none; width: 220px }
+  input:focus { border-color: var(--acc) }
+  main { flex: 1; overflow: auto; padding: 18px 20px 30px }
+  h2 { margin: 4px 0 12px; font-size: 11px; text-transform: uppercase; letter-spacing: .06em; color: var(--mut); font-weight: 600; display: flex; gap: 8px; align-items: baseline }
+  #grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(320px, 1fr)); gap: 12px }
+  .card { position: relative; display: flex; flex-direction: column; gap: 7px; padding: 12px 14px; background: var(--panel); border: 1px solid var(--line); border-radius: 9px; cursor: pointer; min-height: 132px }
+  .card:hover { border-color: var(--acc) }
+  .card:focus-visible { outline: 2px solid var(--acc); outline-offset: 1px }
+  .card.attn { border-color: color-mix(in srgb, var(--warn) 60%, transparent) }
+  .card.bad { border-color: color-mix(in srgb, var(--del) 55%, transparent) }
+  .card.dragging { opacity: .5 }
+  .card.drop { outline: 2px dashed var(--acc); outline-offset: 2px }
+  .top { display: flex; align-items: center; gap: 8px; min-width: 0 }
+  .name { font-size: 15px; font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap }
+  .side { flex: none; font-size: 9px; font-weight: 700; letter-spacing: .04em; padding: 2px 5px; border-radius: 3px; border: 1px solid var(--line); color: var(--mut) }
+  .more { margin-left: auto; flex: none; width: 26px; height: 24px; border: 0; border-radius: 5px; background: none; color: var(--mut); font-size: 16px; cursor: pointer; line-height: 1 }
+  .more:hover { background: var(--hov); color: var(--fg) }
+  .path { font-size: 11.5px; color: var(--mut); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; direction: rtl; text-align: left }
+  .path bdi { direction: ltr }
+  .row { display: flex; align-items: center; flex-wrap: wrap; gap: 6px 10px; min-height: 20px }
+  .branch { display: inline-flex; align-items: center; gap: 5px; max-width: 100%; padding: 1px 8px; border-radius: 10px; background: var(--btn); font-size: 12px; font-weight: 500; overflow: hidden; white-space: nowrap; text-overflow: ellipsis }
+  .chip { font-size: 12px; white-space: nowrap }
+  .ok { color: var(--add) } .warn { color: var(--warn) } .bad { color: var(--del) }
+  .last { font-size: 12px; color: var(--mut); overflow: hidden; text-overflow: ellipsis; white-space: nowrap }
+  .last b { color: var(--fg); font-weight: 500 }
+  .foot { margin-top: auto; display: flex; align-items: center; gap: 8px; font-size: 11.5px; color: var(--mut) }
+  .skel { height: 12px; border-radius: 4px; background: var(--hov); animation: pulse 1.2s ease-in-out infinite }
+  @keyframes pulse { 50% { opacity: .45 } }
+  .spin { width: 12px; height: 12px; border: 2px solid var(--line); border-top-color: var(--acc); border-radius: 50%; animation: s .8s linear infinite; flex: none }
+  @keyframes s { to { transform: rotate(360deg) } }
+  .empty { padding: 60px 20px; text-align: center; color: var(--mut) }
+  .empty .btn { margin-top: 14px }
+  .menu { position: fixed; z-index: 30; min-width: 190px; padding: 4px; background: var(--panel); border: 1px solid var(--line); border-radius: 6px; box-shadow: 0 8px 24px rgba(0,0,0,.35) }
+  .menu[hidden] { display: none }
+  .menu button { display: block; width: 100%; padding: 6px 10px; text-align: left; background: none; border: 0; border-radius: 4px; color: var(--fg); font: inherit; cursor: pointer }
+  .menu button:hover { background: var(--hov) }
+  .menu button.danger { color: var(--del) }
+  .menu hr { border: 0; height: 1px; margin: 4px 6px; background: var(--line) }
+  #toast { position: fixed; bottom: 16px; left: 50%; transform: translateX(-50%); background: var(--panel); border: 1px solid var(--line); padding: 8px 14px; border-radius: 6px; display: none; z-index: 9 }
+</style>
+</head>
+<body>
+<header>
+  <h1><img src="../web/icon.svg" alt="" width="24" height="24">git-graph</h1>
+  <div class="sp"></div>
+  <input id="filter" placeholder="Filter repositories" autocomplete="off" spellcheck="false">
+  <button class="btn" id="fetchAll" title="git fetch --all --prune in every repository"><span id="fetchLabel">Fetch all</span></button>
+  <button class="btn primary" id="add" title="Add a repository to Home">Add repository…</button>
+</header>
+<main>
+  <h2>Repositories <span id="count"></span></h2>
+  <div id="grid"></div>
+  <div class="empty" id="empty" hidden>
+    <div>No repositories yet.</div>
+    <button class="btn primary" id="add2">Add repository…</button>
+  </div>
+</main>
+<div class="menu" id="menu" hidden></div>
+<div id="toast"></div>
+<script src="home.js"></script>
+</body>
+</html>

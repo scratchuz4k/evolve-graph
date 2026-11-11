@@ -1234,6 +1234,10 @@ if (DESKTOP) {
   // The Electron shell owns the server (random port per window), so no service worker / install.
   $('#open').hidden = false;
   $('#open').addEventListener('click', () => window.gitGraph.openRepo());
+  if (window.gitGraph.home) {
+    $('#home').hidden = false;
+    $('#home').addEventListener('click', () => window.gitGraph.home());
+  }
 } else if ('serviceWorker' in navigator) navigator.serviceWorker.register('/sw.js').catch(() => {});
 let installPrompt = null;
 addEventListener('beforeinstallprompt', e => {

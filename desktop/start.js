@@ -11,6 +11,11 @@ if (q.get('loading')) {
   if (q.get('error')) {
     $('error').hidden = false;
     $('error').textContent = (q.get('repo') ? q.get('repo') + '\n\n' : '') + q.get('error');
+    if (window.gitGraph.home) { // a repo that failed to open: the way out is Home
+      $('back').hidden = false;
+      $('back').addEventListener('click', () => window.gitGraph.home());
+      $('open').classList.remove('primary');
+    }
   }
   $('open').addEventListener('click', () => window.gitGraph.openRepo());
   window.gitGraph.recent().then(list => {

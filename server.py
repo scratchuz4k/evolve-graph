@@ -1039,9 +1039,49 @@ def exit_on_stdin_eof():
     os._exit(0)
 
 
+def repo_status(path, fetch=False):
+    """Summary of one repository for the desktop Home screen (no server needed).
+    With fetch=True it runs `git fetch --all --prune` first. `path` is echoed back unchanged."""
+    global REPO
+    r = subprocess.run(['git', '-C', path, 'rev-parse', '--show-toplevel'],
+                       capture_output=True, text=True, stdin=subprocess.DEVNULL)
+    if r.returncode:
+        return {'path': path, 'ok': False,
+                'error': 'Not a git repository' if os.path.isdir(path) else 'Folder not found'}
+    REPO = r.stdout.strip()
+    res = {'path': path, 'ok': True}
+    if fetch:
+        try:
+            git_write('fetch', '--all', '--prune', network=True, timeout=300)
+        except GitError as e:
+            res['fetchError'] = str(e).strip().splitlines()[-1][:300]
+    br, h = current_branch(), head()
+    up = upstream_of_head() if br else None
+    ahead = behind = 0
+    gone = bool(up) and not ref_hash(f'refs/remotes/{up}')
+    if up and not gone:
+        counts = git('rev-list', '--left-right', '--count', 'HEAD...@{u}', check=False).split()
+        if len(counts) == 2:
+            ahead, behind = int(counts[0]), int(counts[1])
+    last = git('log', '-1', '--format=%s' + US + '%ct' + US + '%an', check=False).strip().split(US) if h else []
+    res.update({
+        'branch': br, 'head': h, 'upstream': up, 'gone': gone, 'ahead': ahead, 'behind': behind,
+        'dirty': len(status_files()), 'conflicts': len(conflicted_paths()), 'op': repo_op(),
+        'lastFetch': last_fetch(), 'stashes': len(git('stash', 'list', '--format=%H', check=False).split()),
+        'last': {'subject': last[0], 't': int(last[1] or 0), 'author': last[2]} if len(last) == 3 else None,
+    })
+    return res
+
+
 def main(argv=None):
     global REPO, DEV, READ_ONLY
     argv = sys.argv if argv is None else argv
+    if len(argv) > 1 and argv[1] == '--status':
+        # git-graph --status [--fetch] REPO...: print a JSON list of repo_status() and exit
+        rest = argv[2:]
+        fetch = '--fetch' in rest
+        print(json.dumps([repo_status(p, fetch) for p in rest if p != '--fetch']), flush=True)
+        return
     ap = argparse.ArgumentParser(prog='git-graph', description='Local commit graph viewer.')
     ap.add_argument('repo', nargs='?', default='.', help='repository path (default: cwd)')
     ap.add_argument('--port', type=int, default=7777)

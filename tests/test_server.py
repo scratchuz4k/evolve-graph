@@ -576,6 +576,28 @@ class WriteTest(unittest.TestCase):
         server.post_fetch({})
         self.assertIsInstance(server.api_state({})['lastFetch'], int)
 
+    def test_repo_status_for_home(self):
+        write(self.repo, 'a.txt', 'edited\n')
+        self.commit_file(self.other, 'o.txt', 'o\n', 'from other')
+        sh(self.other, 'push', '-q')
+        s = server.repo_status(self.repo, fetch=True)
+        self.assertEqual((s['ok'], s['branch'], s['upstream']), (True, 'main', 'origin/main'))
+        self.assertEqual((s['ahead'], s['behind'], s['dirty'], s['conflicts'], s['op']), (0, 1, 1, 0, None))
+        self.assertEqual(s['last']['subject'], 'first')
+        self.assertIsInstance(s['lastFetch'], int)
+        self.assertNotIn('fetchError', s)
+        missing = os.path.join(self.tmp, 'nope')
+        self.assertEqual(server.repo_status(missing), {'path': missing, 'ok': False, 'error': 'Folder not found'})
+        self.assertEqual(server.repo_status(self.tmp)['error'], 'Not a git repository')
+
+    def test_status_cli_many_repos(self):
+        out = subprocess.run([sys.executable, os.path.join(os.path.dirname(server.__file__), 'server.py'),
+                              '--status', self.repo, self.other], capture_output=True, text=True,
+                             stdin=subprocess.DEVNULL, timeout=60)
+        res = json.loads(out.stdout)
+        self.assertEqual([r['path'] for r in res], [self.repo, self.other])
+        self.assertTrue(all(r['ok'] and r['branch'] == 'main' for r in res))
+
     def test_merge_abort(self):
         before = server.ref_hash('refs/heads/main')
         self.make_conflict()

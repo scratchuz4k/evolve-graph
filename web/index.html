@@ -12,6 +12,7 @@
 </head>
 <body>
 <header>
+  <button id="home" class="btn homebtn" title="Home: all repositories (Ctrl+H)" hidden><svg class="ic" viewBox="0 0 16 16"><path d="M2 7.5 8 2.5l6 5M3.5 6.5V13.5h3.5v-4h2v4h3.5V6.5" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round"/></svg></button>
   <div class="repo">
     <svg class="ic" viewBox="0 0 16 16" style="width:16px;height:16px"><circle cx="4" cy="3.5" r="2" fill="none" stroke="currentColor" stroke-width="1.5"/><circle cx="4" cy="12.5" r="2" fill="none" stroke="currentColor" stroke-width="1.5"/><circle cx="12" cy="5" r="2" fill="none" stroke="currentColor" stroke-width="1.5"/><path d="M4 5.5v5M12 7c0 3-8 2-8 3.5" fill="none" stroke="currentColor" stroke-width="1.5"/></svg>
     <b id="repo"></b><button id="branch" class="pill pillbtn" title="Switch branch"></button>
@@ -39,7 +40,7 @@
   </div>
   <div class="search"><input id="q" placeholder="Search message, author, hash, ref   ( / )" autocomplete="off" spellcheck="false"><span id="qn"></span></div>
   <span id="count" class="mut"></span>
-  <button id="open" class="btn" title="Open a repository in a new tab (Ctrl+O)" hidden>Open…</button>
+  <button id="open" class="btn" title="Open another repository (Ctrl+O)" hidden>Open…</button>
   <button id="install" class="btn" title="Install as an app" hidden>Install app</button>
   <button id="refresh" class="btn" title="Refresh (r)">Refresh</button>
 </header>
