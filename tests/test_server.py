@@ -64,6 +64,7 @@ class ApiTest(unittest.TestCase):
         self.assertEqual(st['dirty'], 2)
         self.assertEqual(len(st['fp']), 40)
         self.assertEqual(st['api'], server.API_VERSION)
+        self.assertEqual(st['remotes'], server.remotes())  # names the remote in the fetch bar
 
     def test_page_and_server_api_versions_match(self):
         import re

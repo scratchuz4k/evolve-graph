@@ -249,7 +249,7 @@ def api_state(q):
     return {'repo': os.path.basename(REPO), 'path': REPO, 'head': h, 'branch': br,
             'dirty': len(status_files(st)), 'fp': fp, 'dev': web_fingerprint() if DEV else None,
             'readOnly': READ_ONLY, 'api': API_VERSION, 'op': repo_op(), 'lastFetch': last_fetch(),
-            'stashes': len(git('stash', 'list', '--format=%H', check=False).split())}
+            'remotes': remotes(), 'stashes': len(git('stash', 'list', '--format=%H', check=False).split())}
 
 
 def api_log(q):

@@ -540,6 +540,7 @@ async function autoFetchTick() {
   const st = S.state;
   if (!S.autoFetch || !st || st.readOnly || S.busy || S.loading || S.autoFetchFailed || document.hidden) return;
   if (Date.now() / 1000 - (st.lastFetch || 0) < S.autoFetch * 60) return;
+  if (st.remotes && !st.remotes.length) return; // nothing to fetch from
   S.busy = 'fetch';
   renderActions();
   try { await post('/api/fetch'); }
@@ -782,7 +783,21 @@ function showMenu(x, y, items) {
 }
 const hideMenu = () => { $('#ctx').hidden = true; };
 
+// Visible while fetch / pull / push runs (manual or the auto-fetch when the repo opens): names the remote.
+function renderNetBusy() {
+  const busy = S.busy, st = S.state, el = $('#netbusy');
+  const verb = { fetch: 'Fetching from', pull: 'Pulling from', push: 'Pushing to' }[busy];
+  el.hidden = !verb;
+  if (!verb) return;
+  const cur = S.refs.find(r => r.type === 'branch' && r.current), rems = (st && st.remotes) || [];
+  const where = busy === 'fetch'
+    ? (rems.length === 1 ? rems[0] : rems.length ? 'all remotes' : 'remote')
+    : (cur && cur.upstream) || (rems.includes('origin') ? 'origin' : rems[0] || 'remote');
+  $('#netbusyT').textContent = `${verb} ${where}…`;
+}
+
 function renderActions() {
+  renderNetBusy();
   const st = S.state, box = $('#actions');
   box.hidden = !st || st.readOnly;
   if (box.hidden) return;
@@ -1575,7 +1590,6 @@ $('#pullMenu').addEventListener('click', e => {
 });
 setInterval(autoFetchTick, 20000);
 setInterval(() => { if (!document.hidden && S.state) renderActions(); }, 30000); // keeps "2m ago" current
-setTimeout(autoFetchTick, 4000); // soon after opening, if the last fetch is old
 document.addEventListener('click', e => {
   if (!e.target.closest('.split')) $('#pullMenu').hidden = true;
 });
@@ -1858,4 +1872,4 @@ if (S.sw) setSideWidth(S.sw);
 setDetailEmpty('Select a commit');
 applyDrawer();
 ciInit({ commitAt: i => S.commits[i], detail: () => S.detail });
-load(true);
+load(true).then(autoFetchTick); // right after opening, if the last fetch is old (shows the fetch bar)
