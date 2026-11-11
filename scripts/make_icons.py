@@ -34,14 +34,37 @@ def rounded_rect_sd(x, y, r):
     return math.hypot(max(qx, 0), max(qy, 0)) + min(max(qx, qy), 0) - r
 
 
+def quad(p0, c, p1, n=32):
+    return [((1 - t) ** 2 * p0[0] + 2 * t * (1 - t) * c[0] + t * t * p1[0],
+             (1 - t) ** 2 * p0[1] + 2 * t * (1 - t) * c[1] + t * t * p1[1]) for t in (i / n for i in range(n + 1))]
+
+
+def inside(px, py, pts):
+    hit = False
+    for (ax, ay), (bx, by) in zip(pts, pts[1:] + pts[:1]):
+        if (ay > py) != (by > py) and px < ax + (py - ay) * (bx - ax) / (by - ay):
+            hit = not hit
+    return hit
+
+
+# evolve-graph: a commit line that sprouts (a seedling growing out of the graph).
 # Shapes in paint order: (kind, color, params). Distances are in design units.
-CURVE = bezier((64, 44), (64, 62), (36, 56), (36, 74))
+GREEN = (0x57, 0xc7, 0x85)
+
+
+def leaf(base, c1, tip, c2):
+    return quad(base, c1, tip)[:-1] + quad(tip, c2, base)[:-1]
+
+
 SHAPES = [
-    ('poly', BLUE, ([(36, 26), (36, 74)], 3.5)),
-    ('poly', ORANGE, (CURVE, 3.5)),
-    ('circle', BG, ((36, 26), 12.5)), ('circle', BLUE, ((36, 26), 7.5)),
-    ('circle', BG, ((64, 44), 12.5)), ('circle', ORANGE, ((64, 44), 7.5)),
-    ('circle', BG, ((36, 74), 12.5)), ('circle', BLUE, ((36, 74), 7.5)),
+    ('poly', BLUE, ([(50, 61), (50, 82)], 3.5)),
+    ('poly', GREEN, ([(50, 41), (50, 61)], 3.5)),
+    ('fill', GREEN, (leaf((48, 44), (27.5, 47.3), (20, 28), (40.5, 24.7)), 0)),
+    ('fill', GREEN, (leaf((52, 40), (75.3, 40.3), (82, 18), (58.7, 17.7)), 0)),
+    ('poly', BG, ([(46, 42), (27, 32)], 1.1)),  # midribs
+    ('poly', BG, ([(54, 38), (75, 23)], 1.1)),
+    ('circle', BG, ((50, 61), 10)), ('circle', BLUE, ((50, 61), 7.5)),
+    ('circle', BG, ((50, 82), 10)), ('circle', BLUE, ((50, 82), 7.5)),
 ]
 
 
@@ -75,6 +98,10 @@ def render(size, maskable):
                 if kind == 'circle':
                     (cx, cy), rad = params
                     d = math.hypot(ax - cx, ay - cy) - rad
+                elif kind == 'fill':
+                    pts = params[0]
+                    d = min(seg_dist(ax, ay, *a, *b) for a, b in zip(pts, pts[1:] + pts[:1]))
+                    d = -d if inside(ax, ay, pts) else d
                 else:
                     pts, w = params
                     d = min(seg_dist(ax, ay, *pts[i], *pts[i + 1]) for i in range(len(pts) - 1)) - w

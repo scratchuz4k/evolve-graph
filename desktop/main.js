@@ -1,9 +1,9 @@
 'use strict';
 /*
- * git-graph desktop shell.
+ * evolve-graph desktop shell.
  *
  * A window shows either Home (an overview of your repositories) or one repository. Each opened
- * repository gets its own view and its own git-graph server, started next to its files:
+ * repository gets its own view and its own evolve-graph server, started next to its files:
  *   - repo inside WSL (\\wsl.localhost\<distro>\...)  ->  wsl.exe -d <distro> -- python3 server.py
  *   - repo on a Windows drive (D:\...)                ->  python server.py   (Git for Windows)
  *   - macOS / Linux                                   ->  python3 server.py
@@ -37,6 +37,11 @@ let state = { recent: [], workspace: null, bounds: null, maximized: false, integ
 const stateFile = () => path.join(app.getPath('userData'), 'state.json');
 const samePath = (a, b) => a.toLowerCase() === b.toLowerCase();
 function loadState() {
+  // the app was called git-graph before: its Home list and integrations come along on first run
+  const old = path.join(app.getPath('appData'), 'git-graph', 'state.json');
+  if (!SMOKE && !fs.existsSync(stateFile()) && fs.existsSync(old)) {
+    try { fs.mkdirSync(path.dirname(stateFile()), { recursive: true }); fs.copyFileSync(old, stateFile()); } catch { /* start fresh */ }
+  }
   try { state = { ...state, ...JSON.parse(fs.readFileSync(stateFile(), 'utf8')) }; } catch { /* first run */ }
   if (!Array.isArray(state.workspace)) {
     // first run with Home: start from the repos opened before (tabs, then recent)
@@ -82,8 +87,8 @@ function serverScript(where) {
   const m = WSL_UNC.exec(p);
   if (m) {
     if (m[1].toLowerCase() !== where.distro.toLowerCase()) {
-      throw new Error(`The repository is in WSL distro "${where.distro}" but git-graph is installed in "${m[1]}". `
-        + 'Install git-graph on a Windows drive to use it with every distro.');
+      throw new Error(`The repository is in WSL distro "${where.distro}" but evolve-graph is installed in "${m[1]}". `
+        + 'Install evolve-graph on a Windows drive to use it with every distro.');
     }
     return m[2].replace(/\\/g, '/');
   }
@@ -132,7 +137,7 @@ function startServer(repo) {
       stopServer(child);
       reject(new Error(msg));
     };
-    const timer = setTimeout(() => fail('The git-graph server did not start in time.\n' + err), START_TIMEOUT);
+    const timer = setTimeout(() => fail('The evolve-graph server did not start in time.\n' + err), START_TIMEOUT);
     child.stderr.on('data', d => { err += decode(d); if (DEV) process.stderr.write(decode(d)); });
     child.stdout.on('data', async d => {
       out += decode(d);
@@ -149,10 +154,10 @@ function startServer(repo) {
         } catch { /* not forwarded yet */ }
         await sleep(150);
       }
-      fail('The git-graph server started but is not reachable from here.');
+      fail('The evolve-graph server started but is not reachable from here.');
     });
     child.on('error', e => fail(spawnError(where, e)));
-    child.on('exit', code => fail(err.trim() || `The git-graph server exited (code ${code}).`));
+    child.on('exit', code => fail(err.trim() || `The evolve-graph server exited (code ${code}).`));
   });
 }
 
@@ -200,7 +205,7 @@ function createWindow({ repo = null } = {}) {
   const b = state.bounds || {};
   const win = new BrowserWindow({
     width: b.width || 1440, height: b.height || 900, x: b.x, y: b.y,
-    minWidth: 760, minHeight: 480, show: false, title: 'git-graph', backgroundColor: '#1b1d23', icon: ICON,
+    minWidth: 760, minHeight: 480, show: false, title: 'evolve-graph', backgroundColor: '#1b1d23', icon: ICON,
     webPreferences: { preload: path.join(__dirname, 'preload.js'), contextIsolation: true, sandbox: true, nodeIntegration: false },
   });
   const W = { win, repos: [], current: null, homeErrors: [] };
@@ -229,7 +234,7 @@ function showHome(W) {
   W.current = null;
   for (const r of W.repos) r.view.setVisible(false);
   W.win.webContents.focus();
-  W.win.setTitle('git-graph');
+  W.win.setTitle('evolve-graph');
   if (!W.win.webContents.isLoading()) W.win.webContents.send('home:refresh');
 }
 
@@ -256,7 +261,7 @@ function showRepo(W, repo) {
   R.lastUsed = Date.now();
   for (const r of W.repos) r.view.setVisible(r === R);
   R.view.webContents.focus();
-  W.win.setTitle(`${path.basename(repo)} · git-graph`);
+  W.win.setTitle(`${path.basename(repo)} · evolve-graph`);
   unloadOld(W);
   return R;
 }
@@ -314,7 +319,7 @@ async function openRepoInView(R, repo) {
 async function serverDied(R) {
   R.child = null;
   const { response } = await dialog.showMessageBox(R.W.win, {
-    type: 'error', title: 'git-graph', message: 'The git-graph server for this repository stopped.',
+    type: 'error', title: 'evolve-graph', message: 'The evolve-graph server for this repository stopped.',
     detail: R.repo, buttons: ['Restart', 'Back to Home'], defaultId: 0, cancelId: 1,
   });
   if (R.closed) return;
@@ -751,7 +756,7 @@ const pullCache = new Map();   // "owner/name" (lowercase) -> {at, list}
 const infoCache = new Map();   // "owner/name" (lowercase) -> {at, info}
 let myPullsCache = null;       // {at, data}
 
-/** A repository's GitHub remotes and its default remote (git-graph --remotes on its side). */
+/** A repository's GitHub remotes and its default remote (evolve-graph --remotes on its side). */
 async function repoGithubRemotes(repo, fresh) {
   const k = repo.toLowerCase(), c = remoteCache.get(k);
   if (!fresh && c && Date.now() - c.at < 60000) return c;
@@ -1174,7 +1179,7 @@ else {
     W.win.focus();
   });
   app.whenReady().then(() => {
-    if (IS_WIN) app.setAppUserModelId('io.gitgraph.desktop');
+    if (IS_WIN) app.setAppUserModelId('io.evolvegraph.desktop');
     loadState();
     // pages only ever need the clipboard (copy commit hash)
     session.defaultSession.setPermissionRequestHandler((_, perm, cb) => cb(perm === 'clipboard-sanitized-write'));

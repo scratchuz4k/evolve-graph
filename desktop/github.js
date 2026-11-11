@@ -21,7 +21,7 @@ async function call(token, pathname, fetchImpl = fetch, { method = 'GET', body }
       method,
       headers: {
         Authorization: `Bearer ${token}`, Accept: 'application/vnd.github+json',
-        'X-GitHub-Api-Version': '2022-11-28', 'User-Agent': 'git-graph',
+        'X-GitHub-Api-Version': '2022-11-28', 'User-Agent': 'evolve-graph',
         ...(body ? { 'Content-Type': 'application/json' } : {}),
       },
       body: body ? JSON.stringify(body) : undefined,
@@ -71,7 +71,7 @@ async function listRepos(token, fetchImpl) {
 async function form(url, params, fetchImpl) {
   const r = await fetchImpl(url, {
     method: 'POST',
-    headers: { Accept: 'application/json', 'Content-Type': 'application/x-www-form-urlencoded', 'User-Agent': 'git-graph' },
+    headers: { Accept: 'application/json', 'Content-Type': 'application/x-www-form-urlencoded', 'User-Agent': 'evolve-graph' },
     body: new URLSearchParams(params).toString(),
   });
   let j = {};

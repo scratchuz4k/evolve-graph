@@ -1,7 +1,7 @@
 {
   "id": "/",
-  "name": "git-graph",
-  "short_name": "git-graph",
+  "name": "evolve-graph",
+  "short_name": "evolve-graph",
   "description": "Local, read-only commit graph viewer",
   "start_url": "/",
   "scope": "/",

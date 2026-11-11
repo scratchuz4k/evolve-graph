@@ -1,5 +1,5 @@
 {
-  "name": "git-graph",
+  "name": "evolve-graph",
   "private": true,
   "type": "module",
   "description": "Local, GitKraken-style commit graph viewer and git client",

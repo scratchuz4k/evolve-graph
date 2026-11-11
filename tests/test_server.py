@@ -31,7 +31,7 @@ def write(repo, name, text):
 class ApiTest(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
-        cls.repo = tempfile.mkdtemp(prefix='git-graph-test-')
+        cls.repo = tempfile.mkdtemp(prefix='evolve-graph-test-')
         r = cls.repo
         sh(r, 'init', '-q', '-b', 'main')
         sh(r, 'config', 'user.name', 'Test User')
@@ -144,7 +144,7 @@ class WriteTest(unittest.TestCase):
     """stage / unstage / commit / fetch / pull / push against a local bare 'origin'."""
 
     def setUp(self):
-        self.tmp = tempfile.mkdtemp(prefix='git-graph-write-')
+        self.tmp = tempfile.mkdtemp(prefix='evolve-graph-write-')
         self.origin = os.path.join(self.tmp, 'origin.git')
         self.repo = os.path.join(self.tmp, 'work')
         self.other = os.path.join(self.tmp, 'other')
@@ -932,7 +932,7 @@ class HttpTest(unittest.TestCase):
             return e.code, json.loads(e.read())
 
     def test_post_guards(self):
-        tmp = tempfile.mkdtemp(prefix='git-graph-post-')
+        tmp = tempfile.mkdtemp(prefix='evolve-graph-post-')
         saved = server.REPO
         try:
             sh(tmp, 'init', '-q')

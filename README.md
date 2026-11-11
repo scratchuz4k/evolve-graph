@@ -1,4 +1,4 @@
-# git-graph
+# evolve-graph
 
 Local, GitKraken-style commit graph viewer with the basic git actions: stage, commit, fetch,
 pull, push.
@@ -105,10 +105,10 @@ Needs Node.js on Windows, plus:
   Windows). Set `GG_PYTHON` to `python.exe`'s full path if `python` isn't on PATH.
 
 ```powershell
-cd D:\projetos\git-graph\desktop
+cd D:\projetos\evolve-graph\desktop
 npm install          # downloads Electron
 npm start            # or: npm run dev
-npm run shortcut     # adds "git-graph" to the Start menu (remove: scripts\install-shortcut.ps1 -Uninstall)
+npm run shortcut     # adds "evolve-graph" to the Start menu (remove: scripts\install-shortcut.ps1 -Uninstall)
 ```
 
 **Home**
@@ -132,7 +132,7 @@ npm run shortcut     # adds "git-graph" to the Start menu (remove: scripts\insta
 **Integrations and Clone**
 - **Integrations** (Home header): one tab per integration (green dot = connected).
 - **GitHub** tab, three ways to connect:
-  - **Sign in with GitHub** (device flow): git-graph shows a short code (and copies it), opens
+  - **Sign in with GitHub** (device flow): evolve-graph shows a short code (and copies it), opens
     github.com/login/device, you enter it and authorize. Needs a one-time setup: create an
     OAuth App on GitHub (Settings → Developer settings → OAuth Apps; callback URL
     `http://localhost`, tick **Enable Device Flow**) and paste its **Client ID** (not a secret;
@@ -140,7 +140,7 @@ npm run shortcut     # adds "git-graph" to the Start menu (remove: scripts\insta
     repos appear once an owner approves the app; creating the app under the organization avoids
     that.
   - **Use git's GitHub login**: asks Git Credential Manager (`git credential fill`, no prompt)
-    for the login your pushes already use. Nothing is stored by git-graph and no approval or
+    for the login your pushes already use. Nothing is stored by evolve-graph and no approval or
     setup is needed; Disconnect doesn't log git out.
   - **Advanced: personal access token** (classic with `repo`, or fine-grained with Contents +
     Metadata read).
@@ -236,7 +236,9 @@ npm run shortcut     # adds "git-graph" to the Start menu (remove: scripts\insta
   **New Window** (Ctrl+Shift+N) for side by side.
 - `npm run dev` passes `--dev` to the servers: they restart on `.py` changes and pages reload on
   `web/` changes. Changes to `desktop/*` need **View → Restart App** (Ctrl+Alt+R).
-- State (Home list, recent repos, window size) is in `%APPDATA%\git-graph\state.json`.
+- State (Home list, recent repos, window size) is in `%APPDATA%\evolve-graph\state.json`. The
+  app used to be called git-graph: on first run its `%APPDATA%\git-graph\state.json` (Home list,
+  integrations) is copied over.
 - Smoke test, on throwaway repositories (not your real ones):
   `wsl python3 tests/smoke_fixture.py /tmp/gg-smoke`, `python tests/smoke_fixture.py $env:TEMP\gg-smoke`, then
   `$env:GG_SMOKE="\\wsl.localhost\Ubuntu\tmp\gg-smoke\work;$env:TEMP\gg-smoke\work"; npx electron .`
@@ -258,15 +260,16 @@ If `node_modules\electron\dist\electron.exe` is missing after `npm install`, run
 From WSL:
 
 ```bash
-python3 /mnt/d/projetos/git-graph/git-graph ~/cpq2            # opens http://localhost:7777
-python3 /mnt/d/projetos/git-graph/git-graph ~/cpq2 --no-open  # just serve
-python3 /mnt/d/projetos/git-graph/git-graph ~/cpq2 --dev      # auto restart / reload
+python3 /mnt/d/projetos/evolve-graph/evolve-graph ~/cpq2            # opens http://localhost:7777
+python3 /mnt/d/projetos/evolve-graph/evolve-graph ~/cpq2 --no-open  # just serve
+python3 /mnt/d/projetos/evolve-graph/evolve-graph ~/cpq2 --dev      # auto restart / reload
 ```
 
-Optional, to get `git graph` anywhere in WSL:
+Optional, to get `evolve-graph` (and `git graph`) anywhere in WSL:
 
 ```bash
-mkdir -p ~/.local/bin && ln -s /mnt/d/projetos/git-graph/git-graph ~/.local/bin/git-graph
+mkdir -p ~/.local/bin && ln -s /mnt/d/projetos/evolve-graph/evolve-graph ~/.local/bin/evolve-graph
+ln -s /mnt/d/projetos/evolve-graph/evolve-graph ~/.local/bin/git-graph   # git runs it as `git graph`
 ```
 
 The page can also be installed from Chrome or Edge (**Install app** in the header). That
@@ -284,7 +287,7 @@ npm run test:js      # graph layout, conflict parser, GitHub sign-in and pull re
 ## Layout
 
 ```
-git-graph          CLI launcher (works through a symlink)
+evolve-graph       CLI launcher (works through a symlink)
 server.py          HTTP server + JSON API (all git calls live here)
 web/index.html     page shell
 web/style.css      styles, dark default + light via prefers-color-scheme
@@ -292,7 +295,7 @@ web/app.js         UI: virtualized commit list, sidebar, commit drawer, diff vie
 web/layout.js      lane algorithm (pure function, unit tested)
 web/conflict.js    conflict-marker parser for the conflict editor (unit tested)
 web/sw.js          service worker for the browser install (not used in Electron)
-web/manifest.webmanifest, web/icon*.{svg,png}
+web/manifest.webmanifest, web/icon*.{svg,png}   icon: a seedling growing out of two commits
 desktop/main.js    Electron main: windows, Home, repo views (one server each), status runs, menu
 desktop/preload.js window.gitGraph (all pages), window.homeApi (Home only) and window.pullRequests (repo views) bridges
 desktop/home.*     Home: views (repository cards, Jira issues + Start work, GitHub repositories and pull requests), add / remove / reorder, Integrations, Clone

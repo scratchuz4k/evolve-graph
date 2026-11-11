@@ -5,8 +5,8 @@ const ROW = 28, LANE = 16, PAD = 14, PAGE = 1500;
 const DESKTOP = !!(window.gitGraph && window.gitGraph.desktop); // running inside the Electron shell
 const API = 8; // must match API_VERSION in server.py
 const OUTDATED = DESKTOP
-  ? "This window's git-graph server is running older code than the page.\n\nRestart it: View → Restart Server (Ctrl+Shift+R)."
-  : 'The git-graph server is running older code than this page.\n\nStop it (Ctrl+C) and start it again.';
+  ? "This window's evolve-graph server is running older code than the page.\n\nRestart it: View → Restart Server (Ctrl+Shift+R)."
+  : 'The evolve-graph server is running older code than this page.\n\nStop it (Ctrl+C) and start it again.';
 const COLORS = ['#4ea1ff', '#f78c40', '#57c785', '#e05d9e', '#b388ff', '#e2b340', '#36c2c2', '#ff6b6b', '#9ccc65', '#7986cb', '#f06292', '#4dd0e1'];
 const S = {
   commits: [], rows: [], idx: new Map(), refs: [], state: null, sel: null, hasMore: false,
@@ -1000,7 +1000,7 @@ function renderHeader() {
   const st = S.state;
   $('#repo').textContent = st.repo;
   $('#repo').title = st.path + '\n' + (st.branch || (st.head ? 'detached @ ' + st.head.slice(0, 7) : 'no commits')) + (st.op ? ` · ${st.op} in progress` : '');
-  document.title = st.repo + ' · git-graph';
+  document.title = st.repo + ' · evolve-graph';
 }
 
 // ------------------------------------------------------------------ GitHub pull requests (desktop app)
@@ -1188,7 +1188,7 @@ async function load(first) {
       catch { /* app's main process is older than its preload: only a full app restart helps */ }
       if (restarted) return;
       showModal('Restart needed', DESKTOP
-        ? 'git-graph was updated while it was running.\n\nClose this window and open git-graph again (or View → Restart App).'
+        ? 'evolve-graph was updated while it was running.\n\nClose this window and open evolve-graph again (or View → Restart App).'
         : OUTDATED);
     }
     if (S.state && st.path !== S.state.path) { first = true; S.sel = null; S.detail = null; } // server now serves another repo
@@ -1231,13 +1231,13 @@ function setOffline(on) {
   $('#offline').hidden = !on;
   if (on && DESKTOP) {
     // the desktop shell manages the server; this only shows during a --dev restart
-    $('#offtitle').textContent = 'Reconnecting to git-graph server…';
+    $('#offtitle').textContent = 'Reconnecting to evolve-graph server…';
     $('#offhelp').hidden = true;
   } else if (on) {
     let repo = '~/your-repo';
     try { repo = localStorage.getItem('gg:lastRepo') || repo; } catch { /* storage unavailable */ }
     const port = location.port && location.port !== '7777' ? ' --port ' + location.port : '';
-    $('#offcmd').textContent = `git-graph ${repo} --no-open${port}`;
+    $('#offcmd').textContent = `evolve-graph ${repo} --no-open${port}`;
   }
 }
 async function loadMore(force) {
@@ -1550,7 +1550,7 @@ $('#install').addEventListener('click', async () => {
   installPrompt = null;
   $('#install').hidden = true;
 });
-addEventListener('appinstalled', () => { $('#install').hidden = true; toast('Installed. Find git-graph in your Start menu.'); });
+addEventListener('appinstalled', () => { $('#install').hidden = true; toast('Installed. Find evolve-graph in your Start menu.'); });
 
 if (S.dw) setDrawerWidth(S.dw);
 if (S.sw) setSideWidth(S.sw);

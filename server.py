@@ -1,4 +1,4 @@
-"""git-graph server: git JSON API + static web UI, bound to 127.0.0.1.
+"""evolve-graph server: git JSON API + static web UI, bound to 127.0.0.1.
 
 GET endpoints only read. POST endpoints (stage, unstage, commit, fetch, pull, push) change the
 repository; they are disabled with --read-only.
@@ -971,7 +971,7 @@ class Handler(BaseHTTPRequestHandler):
             if not fn:
                 return self.send(404, {'error': 'not found'})
             if READ_ONLY:
-                return self.send(403, {'error': 'git-graph was started with --read-only'})
+                return self.send(403, {'error': 'evolve-graph was started with --read-only'})
             n = int(self.headers.get('Content-Length') or 0)
             if n > 1 << 20:
                 return self.send(413, {'error': 'request too large'})
@@ -1024,7 +1024,7 @@ def watch_and_restart(argv):
         except OSError:
             continue
         if now != before:
-            print('git-graph: server code changed, restarting', flush=True)
+            print('evolve-graph: server code changed, restarting', flush=True)
             args = [a for a in argv if a != '--no-open'] + ['--no-open']
             os.execv(sys.executable, [sys.executable] + args)
 
@@ -1104,7 +1104,7 @@ def clone_env(url, token):
 
 
 def clone_cli(url, dest):
-    """git-graph --clone URL DEST: clone with progress. Reads an optional token from the first
+    """evolve-graph --clone URL DEST: clone with progress. Reads an optional token from the first
     line of stdin. Prints JSON lines: {"progress": "..."} then {"done": dest} or {"error": "..."}."""
     def emit(**kw):
         print(json.dumps(kw), flush=True)
@@ -1191,7 +1191,7 @@ def start_branch(path, name, base, fetch=False):
 
 
 def list_branches(path):
-    """git-graph --branches REPO: local and remote branches, newest commit first (Start work)."""
+    """evolve-graph --branches REPO: local and remote branches, newest commit first (Start work)."""
     global REPO
     r = subprocess.run(['git', '-C', path, 'rev-parse', '--show-toplevel'],
                        capture_output=True, text=True, stdin=subprocess.DEVNULL)
@@ -1213,7 +1213,7 @@ def list_branches(path):
 
 
 def list_remotes(path):
-    """git-graph --remotes REPO: the remotes and their URLs (pull requests in the desktop app)."""
+    """evolve-graph --remotes REPO: the remotes and their URLs (pull requests in the desktop app)."""
     global REPO
     r = subprocess.run(['git', '-C', path, 'rev-parse', '--show-toplevel'],
                        capture_output=True, text=True, stdin=subprocess.DEVNULL)
@@ -1237,16 +1237,16 @@ def main(argv=None):
         print(json.dumps(list_remotes(argv[2])), flush=True)
         return
     if len(argv) >= 5 and argv[1] == '--start-branch':
-        # git-graph --start-branch REPO NAME BASE [--fetch]: print start_branch() as JSON and exit
+        # evolve-graph --start-branch REPO NAME BASE [--fetch]: print start_branch() as JSON and exit
         print(json.dumps(start_branch(argv[2], argv[3], argv[4], '--fetch' in argv[5:])), flush=True)
         return
     if len(argv) > 1 and argv[1] == '--status':
-        # git-graph --status [--fetch] REPO...: print a JSON list of repo_status() and exit
+        # evolve-graph --status [--fetch] REPO...: print a JSON list of repo_status() and exit
         rest = argv[2:]
         fetch = '--fetch' in rest
         print(json.dumps([repo_status(p, fetch) for p in rest if p != '--fetch']), flush=True)
         return
-    ap = argparse.ArgumentParser(prog='git-graph', description='Local commit graph viewer.')
+    ap = argparse.ArgumentParser(prog='evolve-graph', description='Local commit graph viewer.')
     ap.add_argument('repo', nargs='?', default='.', help='repository path (default: cwd)')
     ap.add_argument('--port', type=int, default=7777)
     ap.add_argument('--no-open', action='store_true', help="don't open a browser")
@@ -1266,7 +1266,7 @@ def main(argv=None):
     r = subprocess.run(['git', '-C', a.repo, 'rev-parse', '--show-toplevel'],
                        capture_output=True, text=True, stdin=subprocess.DEVNULL)
     if r.returncode:
-        sys.exit(f'git-graph: not a git repository: {os.path.abspath(a.repo)}')
+        sys.exit(f'evolve-graph: not a git repository: {os.path.abspath(a.repo)}')
     REPO, DEV = r.stdout.strip(), a.dev
     srv = None
     for port in ([0] if a.port == 0 else range(a.port, a.port + 20)):  # 0 = any free port
@@ -1276,10 +1276,10 @@ def main(argv=None):
         except OSError:
             continue
     if not srv:
-        sys.exit('git-graph: no free port')
+        sys.exit('evolve-graph: no free port')
     port = srv.server_port
     url = f'http://localhost:{port}/'
-    print(f'git-graph  {REPO}\n  -> {url}{"   [dev]" if DEV else ""}   (Ctrl+C to stop)', flush=True)
+    print(f'evolve-graph  {REPO}\n  -> {url}{"   [dev]" if DEV else ""}   (Ctrl+C to stop)', flush=True)
     if DEV:
         script = os.path.realpath(argv[0])
         restart = [script] + argv[1:] + ['--port', str(port)]  # keep the same port

@@ -228,14 +228,14 @@ function renderIntegrations(st) {
   if (g.connected) {
     gh = `<div>Signed in as <b>${esc(g.name)}</b> <span class="mut">@${esc(g.login)}</span> · via ${METHOD[g.method] || g.method}.</div>`
       + '<div class="help">Used to list your repositories in Clone and to clone private ones. '
-      + (g.method === 'git' ? "git-graph stores nothing: it asks git for the login when needed. Disconnect doesn't log git out."
+      + (g.method === 'git' ? "evolve-graph stores nothing: it asks git for the login when needed. Disconnect doesn't log git out."
         : 'The token is stored encrypted by Windows for your user account. Disconnect deletes it'
           + (g.method === 'device' ? '; to revoke it on GitHub too: Settings → Applications → Authorized OAuth Apps.' : '.'))
       + '</div>';
   } else if (d) {
     gh = '<div class="device"><div>Enter this code on GitHub <span class="mut">(already copied)</span>:</div>'
       + `<div class="ucode">${esc(d.userCode)}</div>`
-      + '<div class="irow"><span class="spin"></span><span class="mut" style="flex:1">Waiting for you to authorize git-graph on GitHub…</span>'
+      + '<div class="irow"><span class="spin"></span><span class="mut" style="flex:1">Waiting for you to authorize evolve-graph on GitHub…</span>'
       + '<button class="btn" id="ghReopen">Open GitHub again</button><button class="btn" id="ghCancel">Cancel</button></div>'
       + '<div class="help">If your organization appears with <b>Request</b>, its private repositories show up once an owner approves the app.</div></div>';
   } else {
@@ -244,11 +244,11 @@ function renderIntegrations(st) {
       + "<b>Git's login</b> uses the GitHub login your pushes already use (Git Credential Manager): no approval or setup needed.</div>"
       + `<details id="ghSetup"${IN.setup ? ' open' : ''}><summary>Sign-in setup (once)${st.clientId ? ': configured' : ''}</summary><div class="help">`
       + '<ol><li><a href="https://github.com/settings/applications/new" target="_blank">Create an OAuth App on GitHub</a> (or under your organization\'s settings → Developer settings → OAuth Apps, which also avoids the org approval).</li>'
-      + '<li>Name <b>git-graph</b>, Homepage URL and Authorization callback URL <b>http://localhost</b> (not used).</li>'
+      + '<li>Name <b>evolve-graph</b>, Homepage URL and Authorization callback URL <b>http://localhost</b> (not used).</li>'
       + '<li>Register it, tick <b>Enable Device Flow</b>, and save.</li><li>Paste its <b>Client ID</b> below. No client secret is needed.</li></ol></div>'
       + `<div class="irow"><input id="ghCid" placeholder="Client ID (e.g. Ov23li…)" autocomplete="off" spellcheck="false" value="${esc(st.clientId || '')}"><button class="btn" id="ghCidSave">Save</button></div></details>`
       + '<details><summary>Advanced: use a personal access token</summary>'
-      + '<div class="help">A <a href="https://github.com/settings/tokens/new?scopes=repo&description=git-graph" target="_blank">classic token with the <b>repo</b> scope</a> '
+      + '<div class="help">A <a href="https://github.com/settings/tokens/new?scopes=repo&description=evolve-graph" target="_blank">classic token with the <b>repo</b> scope</a> '
       + 'or a <a href="https://github.com/settings/personal-access-tokens/new" target="_blank">fine-grained token</a> (Contents: Read, Metadata: Read). '
       + 'For organizations with SSO, click <b>Configure SSO → Authorize</b> next to the token on GitHub. Stored encrypted by Windows.</div>'
       + '<div class="irow"><input id="ghTok" type="password" placeholder="ghp_… or github_pat_…" autocomplete="off" spellcheck="false"><button class="btn" id="ghOn">Connect</button></div></details>'

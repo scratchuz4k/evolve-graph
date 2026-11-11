@@ -1,9 +1,9 @@
 {
-  "name": "git-graph-desktop",
-  "productName": "git-graph",
+  "name": "evolve-graph-desktop",
+  "productName": "evolve-graph",
   "version": "0.1.0",
   "private": true,
-  "description": "Desktop shell for git-graph: starts the server itself, one per window",
+  "description": "Desktop shell for evolve-graph: starts the server itself, one per window",
   "main": "main.js",
   "type": "commonjs",
   "scripts": {

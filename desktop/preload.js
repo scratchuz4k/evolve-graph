@@ -1,4 +1,4 @@
-// Exposes a tiny API to pages (Home, the start screen and the git-graph UI). Pages get no Node access.
+// Exposes a tiny API to pages (Home, the start screen and the evolve-graph UI). Pages get no Node access.
 const { contextBridge, ipcRenderer } = require('electron');
 
 contextBridge.exposeInMainWorld('gitGraph', {

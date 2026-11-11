@@ -1,4 +1,4 @@
-# Adds a "git-graph" entry to the Windows Start menu that launches the desktop app.
+# Adds an "evolve-graph" entry to the Windows Start menu that launches the desktop app.
 # Run:     npm run shortcut      (or: powershell -ExecutionPolicy Bypass -File scripts\install-shortcut.ps1)
 # Remove:  powershell -ExecutionPolicy Bypass -File scripts\install-shortcut.ps1 -Uninstall
 param([switch]$Uninstall)
@@ -6,7 +6,7 @@ $ErrorActionPreference = 'Stop'
 
 $desktop = Split-Path -Parent $PSScriptRoot
 $exe = Join-Path $desktop 'node_modules\electron\dist\electron.exe'
-$lnk = Join-Path ([Environment]::GetFolderPath('Programs')) 'git-graph.lnk'
+$lnk = Join-Path ([Environment]::GetFolderPath('Programs')) 'evolve-graph.lnk'
 
 if ($Uninstall) {
     Remove-Item $lnk -ErrorAction SilentlyContinue
@@ -20,6 +20,6 @@ $s.TargetPath = $exe
 $s.Arguments = '"' + $desktop + '"'
 $s.WorkingDirectory = $desktop
 $s.IconLocation = (Join-Path $desktop 'build\icon.ico') + ',0'
-$s.Description = 'git-graph commit graph viewer'
+$s.Description = 'evolve-graph commit graph viewer'
 $s.Save()
 "Created $lnk"
