@@ -671,6 +671,13 @@ ipcMain.handle('jira:backlog', async (e, boardId, fresh) => {
     return { ok: true, ...data };
   } catch (err) { return { ok: false, error: err.message }; }
 });
+/** One ticket's details for the ticket drawer. */
+ipcMain.handle('jira:issue', async (e, key) => {
+  if (!homeOf(e)) return null;
+  const creds = jiraCreds();
+  if (!creds) return { ok: false, notConnected: true };
+  try { return { ok: true, issue: await jira.issueDetail(creds, String(key)) }; } catch (err) { return { ok: false, error: err.message }; }
+});
 /** Branch name for an issue (template preview in Integrations, suggestion in Start work). */
 ipcMain.handle('jira:branchName', (e, issue, template, max) => {
   if (!homeOf(e) || !issue || typeof issue.key !== 'string') return null;
@@ -900,10 +907,27 @@ async function smokeRun(W) {
     document.querySelector('#ilist .issue[data-key="CPQ-571"]').click();
     for (let i = 0; i < 100 && !(SW && SW.branches); i++) await new Promise(r => setTimeout(r, 100));
     await new Promise(r => setTimeout(r, 200));
+    // made-up ticket details (Jira isn't asked), with hostile HTML that must come out harmless
+    const now = Date.now();
+    SW.sprint = 'CPQ Sprint 12';
+    SW.detail = { ...SW.issue, reporter: { name: 'Steve Oliveira' }, assignee: { name: 'Marcos Ferreira' }, labels: ['pricing', 'quotes'], components: ['Quotes'], fixVersions: ['1.7.6'],
+      created: now - 9 * 86400e3, updated: now - 3600e3, commentTotal: 3,
+      descriptionHtml: '<p>Show <b>cost price</b> and <b>sell price</b> on each quote item.</p><ul><li>Sidebar shows both</li><li>Charge rows use sell price</li></ul><img src="x" onerror="window.__xss=1"><script>window.__xss=2</script><a href="javascript:window.__xss=3">bad</a> <a href="/browse/CPQ-500">CPQ-500</a>',
+      subtasks: [{ key: 'CPQ-572', summary: 'API: add sell_price', status: 'Done', statusCat: 'done', type: 'Sub-task' }, { key: 'CPQ-573', summary: 'Sidebar UI', status: 'In Progress', statusCat: 'indeterminate', type: 'Sub-task' }],
+      links: [{ label: 'is blocked by', key: 'CPQ-500', summary: 'Pricing model', status: 'Done', statusCat: 'done' }],
+      comments: [{ author: 'Steve Oliveira', created: now - 7200e3, html: '<p>Looks good on staging, moving to <b>UAT</b>.</p>' }, { author: 'Marcos Ferreira', created: now - 86400e3, html: '<p>PR is up.</p>' }] };
+    renderDetail();
+    await new Promise(r => setTimeout(r, 500)); // a handler that tried to run would show up as a page error
+    const rich = document.querySelector('#tdDesc .rich').innerHTML;
+    const safe = !/<script|<img|onerror|javascript:/i.test(rich) && rich.includes('href="https://example.atlassian.net/browse/CPQ-500"') && !window.__xss;
+    const meta = document.querySelectorAll('#tdMeta .mk').length, buttons = document.querySelectorAll('.jt .igo, .jt .c-go').length;
     return { branch: document.getElementById('swName') && document.getElementById('swName').value, repos: document.querySelectorAll('input[name=swRepo]').length,
-      existing: document.querySelectorAll('#swExisting .xrow').length, bases: document.querySelectorAll('#swBases option').length, error: SW && SW.branches && SW.branches.error };
+      existing: document.querySelectorAll('#swExisting .xrow').length, bases: document.querySelectorAll('#swBases option').length, error: SW && SW.branches && SW.branches.error,
+      safe, meta, buttons, rich: safe ? '' : rich + ' xss=' + window.__xss };
   })()`);
   await shot('home-startwork.png');
+  await wc.executeJavaScript(`(() => { const b = document.querySelector('#dlg .dbox > .dbody'); b.scrollTop = b.scrollHeight; return true; })()`);
+  await shot('home-ticket-bottom.png');
   await wc.executeJavaScript(`closeDialog(); openClone().then(() => true)`);
   await shot('home-clone.png');
   await wc.executeJavaScript(`closeDialog(); openIntegrations(null, 'jira').then(() => { document.getElementById('jiPrefs').open = true; return true; })`);
@@ -912,10 +936,10 @@ async function smokeRun(W) {
   lines.push(`SMOKE GITHUB VIEW rows=${gh.rows} open=${gh.open} clone=${gh.clone}`);
   if (gh.rows !== 3 || gh.open + gh.clone !== 3) failed = true;
   const jiraOk = jr.card && jr.preview === 'CPQ-571-Display-Cost-Price-and-Sell-Price-on-Quote-Items' && jr.shown === 3 && jr.groups === 2
-    && sw.branch === 'CPQ-571-Display-Cost-Price-and-Sell-Price-on-Quote-Items-2' && sw.existing === 1 && sw.repos === SMOKE.length && sw.bases > 0 && !sw.error;
+    && sw.branch === 'CPQ-571-Display-Cost-Price-and-Sell-Price-on-Quote-Items-2' && sw.existing === 1 && sw.repos === SMOKE.length && sw.bases > 0 && !sw.error && sw.safe && sw.meta >= 10 && sw.buttons === 0;
   if (!jiraOk) failed = true;
   lines.push(`SMOKE JIRA ${jiraOk ? 'OK' : 'FAIL'} card=${jr.card} preview=${jr.preview} issues=${jr.shown} groups=${jr.groups} startBranch=${sw.branch} repos=${sw.repos}`
-    + ` existingBranches=${sw.existing} baseChoices=${sw.bases}${sw.error ? ' error=' + sw.error : ''}`);
+    + ` existingBranches=${sw.existing} baseChoices=${sw.bases} ticketFields=${sw.meta} htmlSafe=${sw.safe} startButtons=${sw.buttons}${sw.error ? ' error=' + sw.error : ''}${sw.rich ? ' rich=' + sw.rich : ''}`);
   // GG_SMOKE_CLONE="url|parent|name;...": clone through the real Home API (progress + result)
   for (const spec of (process.env.GG_SMOKE_CLONE || '').split(';').filter(Boolean)) {
     const [url, parent, name] = spec.split('|');

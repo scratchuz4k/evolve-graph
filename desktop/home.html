@@ -75,7 +75,7 @@
   .jt tbody tr:nth-child(even) td { background: color-mix(in srgb, var(--bg) 35%, transparent) }
   .jt tbody tr:nth-child(even):hover td { background: var(--hov) }
   .jt .c-type { width: 38px; padding-right: 0 } .jt .c-key { width: 96px } .jt .c-st { width: 150px } .jt .c-pri { width: 108px } .jt td.c-pri, .jt td.c-upd { font-size: 12px }
-  .jt .c-who { width: 130px } .jt .c-upd { width: 90px } .jt .c-br { width: 130px } .jt .c-go { width: 112px; text-align: right }
+  .jt .c-who { width: 130px } .jt .c-upd { width: 90px } .jt .c-br { width: 130px }
   .jt td.c-type { line-height: 0 }
   .jt .c-pri b { font-weight: 700 }
   .jt td.c-who { display: table-cell } .jt td.c-who .iav { vertical-align: middle; margin-right: 7px }
@@ -83,8 +83,6 @@
   .ist { display: inline-block; vertical-align: middle; max-width: 100%; padding: 1px 8px; border-radius: 4px; font-size: 10.5px; font-weight: 700; text-transform: uppercase; letter-spacing: .03em; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; background: var(--btn); color: var(--mut) }
   .ist.indeterminate { background: color-mix(in srgb, var(--acc) 22%, transparent); color: var(--acc) }
   .ist.done { background: color-mix(in srgb, var(--add) 20%, transparent); color: var(--add) }
-  .igo { padding: 3px 10px; font-size: 12px }
-  .jt tbody tr:hover .igo { background: var(--acc); border-color: var(--acc); color: #fff }
   @media (max-width: 1250px) { .jt .c-pri, .jt .c-br { display: none } }
   @media (max-width: 1000px) { .jt .c-who, .jt .c-upd { display: none } }
   .ion { font-size: 12px; color: var(--add); white-space: nowrap; overflow: hidden; text-overflow: ellipsis }
@@ -136,7 +134,36 @@
   .xt { font-size: 11.5px; white-space: nowrap }
   .xgo { padding: 3px 12px; font-size: 12px }
   .tag.on { color: var(--add); border-color: color-mix(in srgb, var(--add) 50%, transparent) }
-  .two { display: grid; grid-template-columns: 1fr 1fr; gap: 12px }
+  /* ticket drawer */
+  .dbox.ticket { width: min(720px, 100%) }
+  .dbox .dhead .itype { flex: none }
+  .tkey { font: 600 13px ui-monospace, "Cascadia Code", Consolas, monospace; color: var(--acc); text-decoration: none }
+  .tkey:hover { text-decoration: underline }
+  .tsum { margin: 0; font-size: 18px; line-height: 1.35; font-weight: 600 }
+  .tmeta { display: grid; grid-template-columns: 110px minmax(0,1fr); gap: 8px 14px; align-items: center; font-size: 13px; padding: 12px 14px; border: 1px solid var(--line); border-radius: 8px; background: var(--bg) }
+  .tmeta .mk { font-size: 11px; text-transform: uppercase; letter-spacing: .05em; color: var(--mut); font-weight: 600 }
+  .tmeta .mv { min-width: 0; display: flex; align-items: center; gap: 7px; flex-wrap: wrap }
+  .tmeta .iav { margin-right: 0 }
+  .tsec { display: flex; flex-direction: column; gap: 10px; padding-top: 14px; border-top: 1px solid var(--line) }
+  #tdBody { display: flex; flex-direction: column; gap: 14px }
+  #tdBody:empty { display: none }
+  .tsec h4 { margin: 0; font-size: 11px; text-transform: uppercase; letter-spacing: .06em; color: var(--mut) }
+  .rich { font-size: 13px; line-height: 1.55; overflow-wrap: anywhere }
+  .rich p { margin: 0 0 8px } .rich p:last-child { margin-bottom: 0 }
+  .rich ul, .rich ol { margin: 0 0 8px; padding-left: 20px }
+  .rich a, .tref, .help a { color: var(--acc) }
+  .rich pre, .rich code { font: 12px ui-monospace, Consolas, monospace; background: var(--bg); border-radius: 4px }
+  .rich pre { padding: 8px 10px; overflow: auto; border: 1px solid var(--line) }
+  .rich code { padding: 0 4px }
+  .rich table { border-collapse: collapse; margin: 0 0 8px } .rich th, .rich td { border: 1px solid var(--line); padding: 4px 8px }
+  .rich blockquote { margin: 0 0 8px; padding-left: 10px; border-left: 3px solid var(--line); color: var(--mut) }
+  .rich h1, .rich h2, .rich h3, .rich h4 { font-size: 14px; margin: 10px 0 6px }
+  .tlink { display: flex; align-items: center; gap: 8px; min-width: 0; font-size: 13px }
+  .tlink .tref { font: 600 12px ui-monospace, Consolas, monospace; white-space: nowrap }
+  .tls { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0 }
+  .tll { font-size: 12px; color: var(--mut); margin-top: 2px }
+  .tcom { padding: 10px 12px; border: 1px solid var(--line); border-radius: 8px; background: var(--bg) }
+  .tch { display: flex; align-items: center; gap: 8px; margin-bottom: 6px; font-size: 12.5px }  .two { display: grid; grid-template-columns: 1fr 1fr; gap: 12px }
   .wsum { font-size: 14px; font-weight: 600; line-height: 1.4 }
   code.bn { font: 12px ui-monospace, Consolas, monospace; padding: 1px 6px; border-radius: 4px; background: var(--btn) }
   h2 { margin: 4px 0 12px; font-size: 11px; text-transform: uppercase; letter-spacing: .06em; color: var(--mut); font-weight: 600; display: flex; gap: 8px; align-items: baseline }

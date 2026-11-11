@@ -152,7 +152,7 @@ $('grid').addEventListener('dragend', () => { dragPath = null; document.querySel
 let dlgLocked = false; // a clone is running: the dialog stays open
 // One side drawer for Integrations, Clone and Start work. cls 'wide' for Integrations (tabs).
 // Its left edge resizes it (double-click resets); the width is remembered per kind (normal / wide).
-const drawerKey = () => 'gg:homeDrawerW:' + ($('dlg').querySelector('.dbox').classList.contains('wide') ? 'wide' : 'normal');
+const drawerKey = () => { const c = $('dlg').querySelector('.dbox').classList; return 'gg:homeDrawerW:' + (c.contains('wide') ? 'wide' : c.contains('ticket') ? 'ticket' : 'normal'); };
 function applyDrawerWidth(w, save) {
   const box = $('dlg').querySelector('.dbox');
   if (!w) { box.style.width = ''; } else {
@@ -442,7 +442,7 @@ function issueRow(i, board) {
   const who = board
     ? `<td class="c-who">${i.assignee ? `${avatar(i.assignee.name)}<span>${esc(i.assignee.name.split(' ')[0])}</span>` : '<span class="mut">Unassigned</span>'}</td>`
     : `<td class="c-upd mut" title="Updated ${new Date(i.updated).toLocaleString()}">${rel(i.updated / 1000)}</td>`;
-  return `<tr class="issue${i.statusCat === 'done' ? ' done' : ''}" data-key="${esc(i.key)}" title="Click to start work: create its branch">`
+  return `<tr class="issue${i.statusCat === 'done' ? ' done' : ''}" data-key="${esc(i.key)}" title="Click for details and its branch">`
     + `<td class="c-type"><span class="itype" style="background:${color}" title="${esc(i.type)}">${esc(glyph)}</span></td>`
     + `<td class="c-key"><a class="ikey" href="${esc(i.url)}" target="_blank" title="Open in Jira">${esc(i.key)}</a></td>`
     + `<td class="c-sum isum"><div title="${esc(i.summary)}">${esc(i.summary)}</div>`
@@ -450,8 +450,7 @@ function issueRow(i, board) {
     + `<td class="c-st"><span class="ist ${esc(i.statusCat)}" title="${esc(i.status)}">${esc(i.status)}</span></td>`
     + `<td class="c-pri" style="color:${pc}" title="Priority: ${esc(i.priority)}">${pg ? `<b>${pg}</b> ${esc(i.priority)}` : ''}</td>`
     + who
-    + `<td class="c-br ion" title="${on.length ? 'Its branch is checked out in ' + esc(on.join(', ')) : ''}">${on.length ? '⑂ ' + esc(on.join(', ')) : ''}</td>`
-    + '<td class="c-go"><button class="btn igo" data-start>Start work</button></td></tr>';
+    + `<td class="c-br ion" title="${on.length ? 'Its branch is checked out in ' + esc(on.join(', ')) : ''}">${on.length ? '⑂ ' + esc(on.join(', ')) : ''}</td></tr>`;
 }
 function issueTable(list, board) {
   const th = (col, label, cls) => {
@@ -462,7 +461,7 @@ function issueTable(list, board) {
   return '<table class="jt"><thead><tr>'
     + th('type', '', 'c-type') + th('key', 'Key', 'c-key') + th('summary', 'Summary', 'c-sum') + th('status', 'Status', 'c-st')
     + th('priority', 'Priority', 'c-pri') + (board ? th('assignee', 'Assignee', 'c-who') : th('updated', 'Updated', 'c-upd'))
-    + th(null, 'Branch', 'c-br') + th(null, '', 'c-go')
+    + th(null, 'Branch', 'c-br')
     + `</tr></thead><tbody>${sorted(list).map(i => issueRow(i, board)).join('')}</tbody></table>`;
 }
 // header clicks sort every table (Home's My issues and the Jira view)
@@ -606,7 +605,10 @@ $('blist').addEventListener('click', e => {
     return;
   }
   const it = e.target.closest('.issue');
-  if (it) openStart(boardIssue(it.dataset.key));
+  if (it) {
+    const sp = BD.data && BD.data.sprints.find(s => s.issues.some(i => i.key === it.dataset.key));
+    openStart(boardIssue(it.dataset.key), { sprint: sp ? sp.name : 'Backlog' });
+  }
 });
 $('bselect').addEventListener('change', e => { BD.board = +e.target.value; loadBacklog(); });
 $('bfilter').addEventListener('input', renderBoard);
@@ -707,15 +709,107 @@ $('views').addEventListener('click', e => { const b = e.target.closest('[data-vi
 
 // ------------------------------------------------------------------ Start work: the issue's branch
 
+// The ticket drawer: the ticket's details from Jira, and its branch (existing ones, or a new one).
 // SW.branches: the chosen repository's branches ({local, remote, current, remote_name}), null while loading
+// SW.detail: the full ticket (jira:issue), null while loading; ctx.sprint: the sprint it was clicked in
 let SW = null;
-async function openStart(issue) {
+async function openStart(issue, ctx = {}) {
   if (!issue) return;
   const d = await api.jiraStartDefaults(issue);
   if (!d) return;
-  SW = { issue, repos: d.repos, repo: d.repo || (d.repos[0] && d.repos[0].path), base: d.base, fetch: d.fetch, branch: d.branch, busy: false, branches: null };
+  SW = { issue, sprint: ctx.sprint || '', repos: d.repos, repo: d.repo || (d.repos[0] && d.repos[0].path), base: d.base, fetch: d.fetch, branch: d.branch, busy: false, branches: null, detail: null, detailError: '' };
   renderStart();
   loadBranches();
+  loadDetail();
+}
+async function loadDetail() {
+  const w = SW, r = await api.jiraIssue(w.issue.key);
+  if (SW !== w) return;
+  if (r && r.ok) w.detail = r.issue; else w.detailError = (r && r.error) || 'Could not load the ticket.';
+  renderDetail();
+}
+// Jira's HTML (description, comments), cut down to plain formatting: no scripts, styles, images or
+// attributes except http(s) links (opened in the browser).
+const SAFE_TAGS = new Set(['P', 'BR', 'STRONG', 'B', 'EM', 'I', 'U', 'S', 'DEL', 'INS', 'SUB', 'SUP', 'CODE', 'PRE', 'TT', 'UL', 'OL', 'LI', 'A', 'H1', 'H2', 'H3', 'H4', 'H5', 'H6', 'BLOCKQUOTE', 'TABLE', 'THEAD', 'TBODY', 'TR', 'TH', 'TD', 'SPAN', 'DIV', 'HR']);
+const DROP_TAGS = new Set(['SCRIPT', 'STYLE', 'IFRAME', 'OBJECT', 'EMBED', 'FORM', 'INPUT', 'BUTTON', 'TEXTAREA', 'SELECT', 'LINK', 'META', 'SVG', 'MATH', 'TEMPLATE']);
+function safeHtml(html, site) {
+  // Rename every tag that could load or run something before the parser sees it (Chromium starts
+  // loading an <img> even in a template, and fires its onerror: only the page's CSP stopped that).
+  const neutral = String(html || '')
+    .replace(/<[^>]*>/g, tag => tag.replace(/(\s)on([a-z]+\s*=)/gi, '$1data-x-on$2')) // no event handler attributes at all
+    .replace(/<(img|image|source|track|input|link|meta|base|embed|frame)\b([^>]*)>/gi, '<gg-x-$1$2></gg-x-$1>') // void tags: close them
+    .replace(/<(\/?)(picture|video|audio|iframe|frameset|object|applet|script|style|svg|math|template|noscript)\b/gi, '<$1gg-x-$2');
+  const tpl = document.createElement('template');
+  tpl.innerHTML = neutral;
+  const doc = tpl.content.ownerDocument, root = tpl.content;
+  const walk = node => {
+    for (const el of [...node.children]) {
+      if (el.tagName === 'GG-X-IMG') { el.replaceWith(doc.createTextNode(el.getAttribute('alt') ? `[image: ${el.getAttribute('alt')}]` : '[image]')); continue; }
+      if (DROP_TAGS.has(el.tagName) || el.tagName.startsWith('GG-X-')) { el.remove(); continue; }
+      if (el.tagName === 'IMG') { el.replaceWith(doc.createTextNode(el.getAttribute('alt') ? `[image: ${el.getAttribute('alt')}]` : '[image]')); continue; }
+      walk(el);
+      if (!SAFE_TAGS.has(el.tagName)) { el.replaceWith(...el.childNodes); continue; }
+      const href = el.tagName === 'A' ? el.getAttribute('href') || '' : '';
+      for (const a of [...el.attributes]) el.removeAttribute(a.name);
+      if (el.tagName === 'A') {
+        const url = href.startsWith('/') && site ? site + href : href;
+        if (/^https?:\/\//i.test(url)) { el.setAttribute('href', url); el.setAttribute('target', '_blank'); }
+      }
+    }
+  };
+  walk(root);
+  return tpl.innerHTML;
+}
+const siteOf = url => (/^(https:\/\/[^/]+)/.exec(url || '') || [])[1] || '';
+/** A ticket mentioned in the drawer (sub-task, link, parent) as something openStart() can open. */
+const refIssue = (x, url) => ({ key: x.key, summary: x.summary || '', status: x.status || '', statusCat: x.statusCat || 'new', type: x.type || '', priority: '',
+  project: x.key.split('-')[0], url: `${siteOf(url)}/browse/${x.key}`, parent: null, assignee: null, updated: 0 });
+/** Click on a parent / sub-task / linked ticket in the drawer: show that ticket instead. */
+function openRef(e) {
+  const a = e.target.closest('.tref');
+  if (!a) return;
+  e.preventDefault();
+  openStart(refIssue({ key: a.dataset.ref, summary: a.dataset.sum }, SW && SW.issue.url));
+}
+function metaHtml() {
+  const w = SW, i = w.detail || w.issue, row = (k, v) => (v ? `<div class="mk">${k}</div><div class="mv">${v}</div>` : '');
+  const [pg, pc] = PRIO[(i.priority || '').toLowerCase()] || ['', ''];
+  const tags = l => (l && l.length ? l.map(x => `<span class="tag">${esc(x)}</span>`).join(' ') : '');
+  const who = p => (p ? `${avatar(p.name)}<span>${esc(p.name)}</span>` : '<span class="mut">Unassigned</span>');
+  const date = t => (t ? `<span title="${new Date(t).toLocaleString()}">${new Date(t).toLocaleDateString()} · ${rel(t / 1000)}</span>` : '');
+  return row('Status', `<span class="ist ${esc(i.statusCat)}">${esc(i.status)}</span>`)
+    + row('Priority', i.priority ? `<span style="color:${pc}"><b>${pg}</b> ${esc(i.priority)}</span>` : '')
+    + row('Assignee', who(i.assignee))
+    + row('Reporter', w.detail ? who(i.reporter) : '')
+    + row('Type', esc(i.type))
+    + row('Sprint', esc(w.sprint))
+    + row('Parent', i.parent ? `<a href="#" class="tref" data-ref="${esc(i.parent.key)}" data-sum="${esc(i.parent.summary)}">${esc(i.parent.key)}</a> ${esc(i.parent.summary)}` : '')
+    + row('Labels', tags(i.labels)) + row('Components', tags(i.components)) + row('Fix versions', tags(i.fixVersions))
+    + row('Created', date(i.created)) + row('Updated', date(i.updated));
+}
+function renderDetail() {
+  const w = SW;
+  if (!w || !$('tdMeta')) return;
+  $('tdMeta').innerHTML = metaHtml();
+  const d = w.detail, box = $('tdBody');
+  if (!d) {
+    $('tdDesc').innerHTML = w.detailError ? `<div class="err">${esc(w.detailError)}</div>`
+      : '<div class="tsec"><h4>Description</h4><div class="skel" style="width:80%"></div><div class="skel" style="width:95%"></div><div class="skel" style="width:60%"></div></div>';
+    box.innerHTML = '';
+    return;
+  }
+  const site = siteOf(d.url);
+  const ref = x => `<div class="tlink"><span class="ist ${esc(x.statusCat)}">${esc(x.status)}</span><a href="#" class="tref" data-ref="${esc(x.key)}" data-sum="${esc(x.summary)}">${esc(x.key)}</a><span class="tls">${esc(x.summary)}</span></div>`;
+  const byLabel = new Map();
+  for (const l of d.links) byLabel.set(l.label, [...(byLabel.get(l.label) || []), l]);
+  $('tdDesc').innerHTML = `<div class="tsec"><h4>Description</h4>${d.descriptionHtml ? `<div class="rich">${safeHtml(d.descriptionHtml, site)}</div>` : '<div class="mut">No description.</div>'}</div>`;
+  box.innerHTML = (d.subtasks.length ? `<div class="tsec"><h4>Sub-tasks <span class="mut">${d.subtasks.length}</span></h4>${d.subtasks.map(ref).join('')}</div>` : '')
+    + (d.links.length ? `<div class="tsec"><h4>Linked issues</h4>${[...byLabel].map(([label, l]) => `<div class="tll">${esc(label)}</div>${l.map(ref).join('')}`).join('')}</div>` : '')
+    + `<div class="tsec"><h4>Comments <span class="mut">${d.commentTotal}</span></h4>`
+    + (d.comments.length ? d.comments.map(c => `<div class="tcom"><div class="tch">${avatar(c.author)}<b>${esc(c.author)}</b><span class="mut" title="${new Date(c.created).toLocaleString()}">${rel(c.created / 1000)}</span></div><div class="rich">${safeHtml(c.html, site)}</div></div>`).join('')
+      + (d.commentTotal > d.comments.length ? `<div class="help"><a href="${esc(d.url)}" target="_blank">${d.commentTotal - d.comments.length} older in Jira</a></div>` : '')
+      : '<div class="mut">No comments.</div>')
+    + '</div>';
 }
 async function loadBranches() {
   const w = SW;
@@ -753,8 +847,13 @@ function renderStart() {
         + `${SIDE[r.side] ? `<span class="side">${SIDE[r.side]}</span>` : ''}<span class="rb" title="Checked out now">${br ? '⑂ ' + esc(br) : ''}</span></label>`;
     }).join('') + '</div>'
     : '<div class="icard">No repositories on Home yet. Add or clone one first.</div>';
-  openDialog(`<div class="dhead"><h3>Start work on ${esc(i.key)}</h3><button class="dx" data-close title="Close">×</button></div><div class="dbody">`
-    + `<div class="wsum">${esc(i.summary)}</div>`
+  const [color, glyph] = TYPE[(i.type || '').toLowerCase()] || (i.subtask ? TYPE.subtask : ['#8a909c', (i.type || '?')[0].toUpperCase()]);
+  openDialog(`<div class="dhead"><span class="itype" style="background:${color}" title="${esc(i.type)}">${esc(glyph)}</span>`
+    + `<a class="tkey" href="${esc(i.url)}" target="_blank" title="Open in Jira">${esc(i.key)} ↗</a><span class="sp" style="flex:1"></span>`
+    + '<button class="dx" data-close title="Close (Esc)">×</button></div><div class="dbody">'
+    + `<h3 class="tsum">${esc(i.summary)}</h3>`
+    + '<div class="tmeta" id="tdMeta"></div><div id="tdDesc"></div>'
+    + '<div class="tsec tbranch"><h4>Branch</h4>'
     + `<div class="field"><label>Repository</label>${pick}</div>`
     + `<div class="field"><label>Branches for ${esc(i.key)}</label><div id="swExisting"></div></div>`
     + '<div class="field"><label>New branch</label><div class="two" style="grid-template-columns:1fr 200px">'
@@ -763,8 +862,13 @@ function renderStart() {
     + '<datalist id="swBases"></datalist></div>'
     + `<label class="chk"><input type="checkbox" id="swFetch"${w.fetch ? ' checked' : ''}><span>Fetch first, so it starts from the newest commit</span></label>`
     + '<div class="help" id="swNote"></div><div class="err" id="swErr"></div></div>'
-    + '<div class="dfoot"><span class="help">The issue itself is not changed in Jira.</span><span class="sp"></span>'
-    + '<button class="btn" data-close>Cancel</button><button class="btn primary" id="swGo">Create branch &amp; open</button></div>');
+    + '<div id="tdBody"></div></div>'
+    + '<div class="dfoot"><span class="help">Nothing is changed in Jira.</span><span class="sp"></span>'
+    + '<button class="btn" data-close>Close</button><button class="btn primary" id="swGo">Create branch &amp; open</button></div>', 'ticket');
+  $('tdBody').addEventListener('click', openRef);
+  $('tdDesc').addEventListener('click', openRef);
+  $('tdMeta').addEventListener('click', openRef);
+  renderDetail();
   $('swName').addEventListener('input', e => { w.branch = e.target.value; w.nameEdited = true; updateStart(); });
   $('swBase').addEventListener('input', e => { w.base = e.target.value; updateStart(); });
   $('swFetch').addEventListener('change', e => { w.fetch = e.target.checked; });

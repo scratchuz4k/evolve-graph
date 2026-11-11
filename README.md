@@ -161,12 +161,18 @@ npm run shortcut     # adds "git-graph" to the Start menu (remove: scripts\insta
   minute). "⑂ cpq2" shows where the issue's branch is checked out. The key opens it in Jira.
 - **Jira view**: the backlog of a board (picker; remembered, first time the scrum board of the
   project your issues are in). Active sprints (open), future sprints (folded; click a header to
-  open), then the **Backlog**: dates, goal, a done / in progress bar per sprint, and every ticket
-  with type, status, priority, assignee and Start work. **Only my issues** and a filter (key,
-  summary, status, assignee). Kanban boards show just their backlog. Jira Software Agile API
-  (`/rest/agile/1.0/board…`), same API token; cached a minute, ↻ reloads.
-- **Start work** (click an issue): pick the Home repository (remembers the last one per Jira
-  project).
+  open), then the **Backlog**: dates, goal, a done / in progress bar per sprint, and a table of
+  tickets (type, key, summary, status, priority, assignee, branch; click a header to sort).
+  **Only my issues** and a filter (key, summary, status, assignee). Kanban boards show just their
+  backlog. Jira Software Agile API (`/rest/agile/1.0/board…`), same API token; cached a minute,
+  ↻ reloads.
+- **Ticket drawer** (click a ticket, here or in My issues): status, priority, assignee,
+  reporter, type, sprint, parent, labels, components, fix versions, created / updated; the
+  description; sub-tasks and linked issues (click one to open it); the latest 10 comments.
+  Description and comments are Jira's HTML cut down to plain formatting (no scripts, images,
+  styles or attributes; tags that could load anything are renamed before parsing). Its
+  **Branch** section is Start work:
+  - pick the Home repository (remembers the last one per Jira project).
   - **Branches for KEY**: the repository's branches whose name has the issue key (local and
     remote, newest first, which one is checked out), each with **Check out** (a branch only on
     origin is checked out tracking it).

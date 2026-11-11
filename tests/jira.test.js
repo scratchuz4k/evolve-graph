@@ -83,6 +83,29 @@ test('boardBacklog on a kanban board (no sprints) returns just the backlog', asy
   assert.deepEqual([r.sprints, r.backlog.map(i => i.key)], [[], ['OPS-1']]);
 });
 
+test('issueDetail maps details, links, sub-tasks and newest comments first', async () => {
+  const f = fakeFetch([200, {
+    key: 'CPQ-571',
+    fields: {
+      summary: 'Prices', status: { name: 'QA', statusCategory: { key: 'indeterminate' } }, issuetype: { name: 'Story' },
+      reporter: { displayName: 'Steve' }, assignee: { displayName: 'Marcos', accountId: 'm' }, labels: ['pricing'],
+      components: [{ name: 'Quotes' }], fixVersions: [{ name: '1.7.6' }], created: '2026-11-01T10:00:00.000+0000',
+      subtasks: [{ key: 'CPQ-572', fields: { summary: 'API', status: { name: 'Done', statusCategory: { key: 'done' } }, issuetype: { name: 'Sub-task' } } }],
+      issuelinks: [{ type: { inward: 'is blocked by', outward: 'blocks' }, inwardIssue: { key: 'CPQ-500', fields: { summary: 'Base' } } }],
+      comment: { total: 2, comments: [{ author: { displayName: 'A' }, created: '2026-11-02T10:00:00.000+0000' }, { author: { displayName: 'B' }, created: '2026-11-03T10:00:00.000+0000' }] },
+    },
+    renderedFields: { description: '<p>Show <b>both</b></p>', comment: { comments: [{ body: '<p>first</p>' }, { body: '<p>second</p>' }] } },
+  }]);
+  const d = await jira.issueDetail(CREDS, 'CPQ-571', f);
+  assert.match(f.calls[0].url, /\/rest\/api\/3\/issue\/CPQ-571\?fields=.*comment&expand=renderedFields$/);
+  assert.deepEqual([d.reporter.name, d.assignee.name, d.labels, d.components, d.fixVersions], ['Steve', 'Marcos', ['pricing'], ['Quotes'], ['1.7.6']]);
+  assert.equal(d.descriptionHtml, '<p>Show <b>both</b></p>');
+  assert.deepEqual(d.subtasks.map(s => [s.key, s.statusCat]), [['CPQ-572', 'done']]);
+  assert.deepEqual(d.links.map(l => [l.label, l.key]), [['is blocked by', 'CPQ-500']]);
+  assert.deepEqual(d.comments.map(c => [c.author, c.html]), [['B', '<p>second</p>'], ['A', '<p>first</p>']]);
+  await assert.rejects(jira.issueDetail(CREDS, '../x', fakeFetch()), /not an issue key/);
+});
+
 test('branchName follows the template and stays a valid git branch name', () => {
   const issue = { key: 'CPQ-571', summary: 'Display Cost Price and Sell Price on Quote Items', type: 'Story', project: 'CPQ' };
   assert.equal(jira.branchName(issue), 'CPQ-571-Display-Cost-Price-and-Sell-Price-on-Quote-Items');

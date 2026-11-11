@@ -84,6 +84,47 @@ async function myIssues(creds, fetchImpl) {
   return (res.issues || []).map(i => mapIssue(creds, i));
 }
 
+const KEY_RE = /^[A-Z][A-Z0-9_]*-\d+$/;
+const person = p => (p ? { name: p.displayName || '', id: p.accountId || '' } : null);
+const brief = i => ({
+  key: i.key, summary: (i.fields && i.fields.summary) || '',
+  status: i.fields && i.fields.status ? i.fields.status.name : '',
+  statusCat: i.fields && i.fields.status && i.fields.status.statusCategory ? i.fields.status.statusCategory.key : 'new',
+  type: i.fields && i.fields.issuetype ? i.fields.issuetype.name : '',
+});
+
+/**
+ * Everything the ticket drawer shows. Description and comments come as Jira's own HTML
+ * (renderedFields); the page sanitizes it before showing it.
+ */
+async function issueDetail(creds, key, fetchImpl) {
+  if (!KEY_RE.test(String(key))) throw new Error(`"${key}" is not an issue key.`);
+  const fields = [...FIELDS, 'description', 'reporter', 'labels', 'components', 'fixVersions', 'created', 'subtasks', 'issuelinks', 'comment'];
+  const r = await call(creds, `/rest/api/3/issue/${key}?fields=${fields.join(',')}&expand=renderedFields`, { fetchImpl });
+  const f = r.fields || {}, rf = r.renderedFields || {};
+  const comments = (f.comment && f.comment.comments) || [], rendered = (rf.comment && rf.comment.comments) || [];
+  return {
+    ...mapIssue(creds, r),
+    reporter: person(f.reporter),
+    labels: f.labels || [],
+    components: (f.components || []).map(c => c.name),
+    fixVersions: (f.fixVersions || []).map(v => v.name),
+    created: f.created ? Date.parse(f.created) : 0,
+    descriptionHtml: rf.description || '',
+    subtasks: (f.subtasks || []).map(brief),
+    links: (f.issuelinks || []).map(l => {
+      const out = !!l.outwardIssue, other = l.outwardIssue || l.inwardIssue;
+      return other ? { label: l.type ? (out ? l.type.outward : l.type.inward) : 'relates to', ...brief(other) } : null;
+    }).filter(Boolean),
+    // newest first, up to 10
+    comments: comments.map((c, k) => ({
+      author: c.author ? c.author.displayName : '', created: c.created ? Date.parse(c.created) : 0,
+      html: (rendered[k] && rendered[k].body) || '',
+    })).reverse().slice(0, 10),
+    commentTotal: (f.comment && f.comment.total) || comments.length,
+  };
+}
+
 /** Every page of an Agile API list (`values` or `issues`), up to `max` items. */
 async function paged(creds, pathname, key, fetchImpl, max = 500) {
   const out = [];
@@ -159,4 +200,4 @@ function branchName(issue, template = DEFAULT_TEMPLATE, max = DEFAULT_MAX) {
   return s || String(issue.key);
 }
 
-module.exports = { normalizeSite, call, whoami, myIssues, boards, boardBacklog, mapIssue, branchName, words, MY_ISSUES_JQL, DEFAULT_TEMPLATE, DEFAULT_MAX };
+module.exports = { normalizeSite, call, whoami, myIssues, boards, boardBacklog, issueDetail, mapIssue, branchName, words, MY_ISSUES_JQL, DEFAULT_TEMPLATE, DEFAULT_MAX };
