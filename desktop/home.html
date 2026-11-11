@@ -69,6 +69,48 @@
   .menu button:hover { background: var(--hov) }
   .menu button.danger { color: var(--del) }
   .menu hr { border: 0; height: 1px; margin: 4px 6px; background: var(--line) }
+  /* dialogs: integrations, clone */
+  #dlg { position: fixed; inset: 0; z-index: 20; display: flex; align-items: flex-start; justify-content: center; padding: 60px 16px 16px; background: rgba(0,0,0,.45) }
+  #dlg[hidden] { display: none }
+  .dbox { width: min(720px, 100%); max-height: calc(100vh - 80px); display: flex; flex-direction: column; background: var(--panel); border: 1px solid var(--line); border-radius: 10px; box-shadow: 0 12px 40px rgba(0,0,0,.4) }
+  .dhead { display: flex; align-items: center; gap: 10px; padding: 14px 16px 10px }
+  .dhead h3 { margin: 0; font-size: 16px; flex: 1 }
+  .dx { border: 0; background: none; color: var(--mut); font-size: 20px; cursor: pointer; line-height: 1; padding: 2px 6px; border-radius: 4px }
+  .dx:hover { background: var(--hov); color: var(--fg) }
+  .dbody { padding: 0 16px 14px; overflow: auto; display: flex; flex-direction: column; gap: 12px }
+  .dfoot { display: flex; align-items: center; gap: 8px; padding: 12px 16px; border-top: 1px solid var(--line) }
+  .dfoot .sp { flex: 1 }
+  .icard { border: 1px solid var(--line); border-radius: 8px; padding: 12px 14px; display: flex; flex-direction: column; gap: 8px; background: var(--bg) }
+  .icard.off { opacity: .6 }
+  .ihead { display: flex; align-items: center; gap: 10px }
+  .ihead b { font-size: 14px }
+  .ihead .sp { flex: 1 }
+  .badge { font-size: 11px; padding: 1px 8px; border-radius: 10px; background: var(--btn); color: var(--mut) }
+  .badge.on { background: color-mix(in srgb, var(--add) 20%, transparent); color: var(--add) }
+  .help { font-size: 12px; color: var(--mut); line-height: 1.5 }
+  .help a { color: var(--acc) }
+  .irow { display: flex; gap: 8px }
+  .irow input { flex: 1; width: auto }
+  .err { color: var(--del); font-size: 12px; white-space: pre-wrap }
+  .seg { display: inline-flex; border: 1px solid var(--line); border-radius: 6px; overflow: hidden }
+  .seg button { border: 0; background: none; color: var(--mut); padding: 5px 14px; font: inherit; cursor: pointer }
+  .seg button.on { background: var(--btn); color: var(--fg) }
+  .rlist { border: 1px solid var(--line); border-radius: 8px; overflow: auto; height: min(340px, 42vh); background: var(--bg) }
+  .ritem { display: flex; flex-direction: column; gap: 2px; padding: 7px 12px; cursor: pointer; border-bottom: 1px solid var(--line) }
+  .ritem:last-child { border-bottom: 0 }
+  .ritem:hover { background: var(--hov) }
+  .ritem.sel { background: color-mix(in srgb, var(--acc) 18%, transparent) }
+  .ritem .rn { font-weight: 600; display: flex; gap: 6px; align-items: center }
+  .ritem .rd { font-size: 12px; color: var(--mut); overflow: hidden; text-overflow: ellipsis; white-space: nowrap }
+  .tag { font-size: 10px; font-weight: 600; padding: 0 5px; border-radius: 3px; border: 1px solid var(--line); color: var(--mut) }
+  .field { display: flex; flex-direction: column; gap: 4px }
+  .field label { font-size: 11px; text-transform: uppercase; letter-spacing: .05em; color: var(--mut); font-weight: 600 }
+  .field input { width: 100% }
+  .dest { display: flex; gap: 8px; align-items: center }
+  .dest code { flex: 1; min-width: 0; padding: 5px 9px; border: 1px solid var(--line); border-radius: 6px; background: var(--bg); font: 12px ui-monospace, Consolas, monospace; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; direction: rtl; text-align: left }
+  .progress { font: 12px ui-monospace, Consolas, monospace; color: var(--mut); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-height: 16px }
+  label.chk { display: inline-flex; align-items: center; gap: 6px; font-size: 12px; color: var(--mut) }
+  label.chk input { width: auto }
   #toast { position: fixed; bottom: 16px; left: 50%; transform: translateX(-50%); background: var(--panel); border: 1px solid var(--line); padding: 8px 14px; border-radius: 6px; display: none; z-index: 9 }
 </style>
 </head>
@@ -78,7 +120,9 @@
   <div class="sp"></div>
   <input id="filter" placeholder="Filter repositories" autocomplete="off" spellcheck="false">
   <button class="btn" id="fetchAll" title="git fetch --all --prune in every repository"><span id="fetchLabel">Fetch all</span></button>
-  <button class="btn primary" id="add" title="Add a repository to Home">Add repository…</button>
+  <button class="btn" id="add" title="Add a repository that's already on this computer">Add repository…</button>
+  <button class="btn primary" id="cloneBtn" title="Clone a repository from GitHub or a URL">Clone…</button>
+  <button class="btn" id="intBtn" title="Integrations: GitHub, Jira">Integrations</button>
 </header>
 <main>
   <h2>Repositories <span id="count"></span></h2>
@@ -89,6 +133,7 @@
   </div>
 </main>
 <div class="menu" id="menu" hidden></div>
+<div id="dlg" hidden><div class="dbox" role="dialog" aria-modal="true"></div></div>
 <div id="toast"></div>
 <script src="home.js"></script>
 </body>

@@ -110,6 +110,23 @@ npm run shortcut     # adds "git-graph" to the Start menu (remove: scripts\insta
 - Card status comes from one-shot `server.py --status` runs (one process per WSL distro / one on
   Windows), so Home doesn't keep servers running.
 
+**Integrations and Clone**
+- **Integrations** (Home header): **GitHub** — paste a personal access token (classic with the
+  `repo` scope, or fine-grained with Contents: Read + Metadata: Read). It's checked against
+  GitHub, then stored encrypted by Windows for your user (Electron `safeStorage`, DPAPI) in
+  `state.json`, and only the main process ever uses it; **Disconnect** deletes it. Organization
+  repositories behind SSO need the token authorized for that organization on GitHub.
+  **Jira** has its place there, not built yet.
+- **Clone…** (Home header): pick from your GitHub repositories (search, private/fork/archived
+  tags, most recently pushed first) or paste any URL (https, ssh, `git@host:path`, or a local
+  path). Choose the folder name and the folder to clone into (starts at the last one used),
+  watch git's progress, and the repo lands on Home (and opens, unless you untick that).
+- The clone runs with the git on that folder's side (WSL folder → WSL git, Windows folder →
+  Git for Windows) via `server.py --clone URL DEST`. For `https://github.com/` URLs the token is
+  passed on the process's stdin and given to git as an HTTP header through `GIT_CONFIG_*`
+  variables: it's never on a command line or written into the new repo. Later fetch/push use
+  your normal git credentials (Git Credential Manager) as before.
+
 **Opening repositories**
 - Each opened repository gets its own server, started next to the files:
   `\\wsl.localhost\<distro>\…` → `wsl.exe -d <distro> -- python3 server.py`, a drive path like
@@ -125,7 +142,9 @@ npm run shortcut     # adds "git-graph" to the Start menu (remove: scripts\insta
 - Smoke test: `$env:GG_SMOKE='\\wsl.localhost\Ubuntu\home\you\repo;D:\some\repo'; npx electron .`
   puts those repos on Home, waits for their cards, opens each, prints `SMOKE HOME …` (card text)
   and one `SMOKE OK … side=wsl|windows rows=…` line per repo (or `SMOKE FAIL` plus every console
-  error), then quits with exit code 0 / 1. It doesn't touch your saved Home list.
+  error), then quits with exit code 0 / 1. It doesn't touch your saved Home list. It also opens
+  the Integrations and Clone dialogs; `GG_SMOKE_CLONE='url|parent|name;…'` additionally clones
+  through the real Home API.
 
 If `node_modules\electron\dist\electron.exe` is missing after `npm install`, run
 `node node_modules/electron/install.js` (the postinstall script does this).
@@ -172,7 +191,8 @@ web/sw.js          service worker for the browser install (not used in Electron)
 web/manifest.webmanifest, web/icon*.{svg,png}
 desktop/main.js    Electron main: windows, Home, repo views (one server each), status runs, menu
 desktop/preload.js window.gitGraph (all pages) and window.homeApi (Home only) bridges
-desktop/home.*     Home: repository cards, Fetch all, add / remove / reorder
+desktop/home.*     Home: repository cards, Fetch all, add / remove / reorder, Integrations, Clone
+desktop/github.js  GitHub API (who am I, list repositories); main process only
 desktop/start.*    welcome / loading / error screen
 desktop/build/icon.ico
 desktop/scripts/install-shortcut.ps1

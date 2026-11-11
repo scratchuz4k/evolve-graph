@@ -4,6 +4,7 @@ GET endpoints only read. POST endpoints (stage, unstage, commit, fetch, pull, pu
 repository; they are disabled with --read-only.
 """
 import argparse
+import base64
 import hashlib
 import json
 import os
@@ -1073,9 +1074,75 @@ def repo_status(path, fetch=False):
     return res
 
 
+# remote URLs (https, ssh, git, scp-style user@host:path) or an absolute local path
+CLONE_URL_RE = re.compile(r'^(https?://|ssh://|git://|file://|[\w.-]+@[\w.-]+:|/|[A-Za-z]:[\\/])[^\s]*$')
+
+
+def clone_env(url, token):
+    """Environment for `git clone`. Never prompts. A GitHub token (if any) is added as an HTTP
+    header for https://github.com/ only, through GIT_CONFIG_* variables: it never appears in the
+    command line, and nothing is written to the new repository's config."""
+    env = dict(os.environ, GIT_TERMINAL_PROMPT='0', GIT_EDITOR='true')
+    extra = []
+    gcm = windows_gcm()
+    if gcm and not subprocess.run(['git', 'config', '--global', '--get-all', 'credential.helper'],
+                                  capture_output=True, stdin=subprocess.DEVNULL).stdout.strip():
+        extra.append(('credential.helper', re.sub(r'([^\w/.\-])', r'\\\1', gcm)))  # WSL: reuse Windows login
+    if token and url.startswith('https://github.com/'):
+        basic = base64.b64encode(f'x-access-token:{token}'.encode()).decode()
+        extra.append(('http.https://github.com/.extraheader', f'AUTHORIZATION: basic {basic}'))
+    if 'GIT_SSH_COMMAND' not in env:
+        env['GIT_SSH_COMMAND'] = 'ssh -o BatchMode=yes'
+    n = int(env.get('GIT_CONFIG_COUNT') or 0)
+    for i, (k, v) in enumerate(extra, n):
+        env[f'GIT_CONFIG_KEY_{i}'], env[f'GIT_CONFIG_VALUE_{i}'] = k, v
+    env['GIT_CONFIG_COUNT'] = str(n + len(extra))
+    return env
+
+
+def clone_cli(url, dest):
+    """git-graph --clone URL DEST: clone with progress. Reads an optional token from the first
+    line of stdin. Prints JSON lines: {"progress": "..."} then {"done": dest} or {"error": "..."}."""
+    def emit(**kw):
+        print(json.dumps(kw), flush=True)
+    token = sys.stdin.readline().strip()
+    if not CLONE_URL_RE.match(url) or url.startswith('-'):
+        return emit(error=f'Not a repository URL: {url}')
+    if os.path.exists(dest) and (not os.path.isdir(dest) or os.listdir(dest)):
+        return emit(error=f'{dest} already exists and is not empty.')
+    if not os.path.isdir(os.path.dirname(os.path.abspath(dest))):
+        return emit(error=f'Folder not found: {os.path.dirname(dest)}')
+    p = subprocess.Popen(['git', 'clone', '--progress', '--', url, dest], stdin=subprocess.DEVNULL,
+                         stdout=subprocess.PIPE, stderr=subprocess.PIPE, env=clone_env(url, token))
+    lines, buf, last = [], b'', 0.0
+    while True:
+        ch = p.stderr.read(1)
+        if not ch:
+            break
+        if ch in b'\r\n':
+            text = buf.decode('utf-8', 'replace').strip()
+            buf = b''
+            if text:
+                lines = (lines + [text])[-20:]
+                if time.time() - last > 0.15 or ch == b'\n':  # progress lines repeat many times a second
+                    last = time.time()
+                    emit(progress=text)
+        else:
+            buf += ch
+    p.stdout.read()
+    if p.wait() == 0:
+        return emit(done=dest)
+    if os.path.isdir(dest) and not os.listdir(dest):
+        os.rmdir(dest)  # don't leave an empty folder behind
+    msg = '\n'.join(l for l in lines if not l.startswith(('Receiving', 'Resolving', 'remote: Counting', 'remote: Compressing')))
+    emit(error=msg or f'git clone failed (exit code {p.returncode}).')
+
+
 def main(argv=None):
     global REPO, DEV, READ_ONLY
     argv = sys.argv if argv is None else argv
+    if len(argv) == 4 and argv[1] == '--clone':
+        return clone_cli(argv[2], argv[3])
     if len(argv) > 1 and argv[1] == '--status':
         # git-graph --status [--fetch] REPO...: print a JSON list of repo_status() and exit
         rest = argv[2:]

@@ -24,4 +24,14 @@ contextBridge.exposeInMainWorld('homeApi', {
   move: (p, to) => ipcRenderer.invoke('home:move', p, to),
   onUpdate: cb => ipcRenderer.on('home:update', (_, s) => cb(s)),
   onRefresh: cb => ipcRenderer.on('home:refresh', () => cb()),
+  // integrations: the GitHub token goes in once (connect) and never comes back out
+  integrations: () => ipcRenderer.invoke('int:status'),
+  githubConnect: token => ipcRenderer.invoke('int:github:connect', token),
+  githubDisconnect: () => ipcRenderer.invoke('int:github:disconnect'),
+  githubRepos: fresh => ipcRenderer.invoke('int:github:repos', !!fresh),
+  // clone
+  cloneDefaults: () => ipcRenderer.invoke('clone:defaults'),
+  clonePickParent: start => ipcRenderer.invoke('clone:pickParent', start),
+  clone: opts => ipcRenderer.invoke('clone:run', opts),
+  onCloneProgress: cb => ipcRenderer.on('clone:progress', (_, text) => cb(text)),
 });

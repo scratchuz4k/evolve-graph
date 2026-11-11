@@ -598,6 +598,33 @@ class WriteTest(unittest.TestCase):
         self.assertEqual([r['path'] for r in res], [self.repo, self.other])
         self.assertTrue(all(r['ok'] and r['branch'] == 'main' for r in res))
 
+    def clone(self, url, dest, token=''):
+        out = subprocess.run([sys.executable, os.path.join(os.path.dirname(server.__file__), 'server.py'),
+                              '--clone', url, dest], input=token + '\n', capture_output=True, text=True, timeout=120)
+        return [json.loads(l) for l in out.stdout.splitlines() if l.strip()]
+
+    def test_clone_cli(self):
+        dest = os.path.join(self.tmp, 'cloned')
+        ev = self.clone(self.origin, dest)
+        self.assertEqual(ev[-1], {'done': dest})
+        self.assertTrue(any('progress' in e for e in ev[:-1]))  # e.g. "Cloning into ..."
+        self.assertTrue(os.path.exists(os.path.join(dest, 'a.txt')))
+        self.assertIn('already exists', self.clone(self.origin, dest)[-1]['error'])
+        bad = os.path.join(self.tmp, 'bad')
+        self.assertIn('error', self.clone(os.path.join(self.tmp, 'no-such-repo.git'), bad)[-1])
+        self.assertFalse(os.path.exists(bad))  # no empty folder left behind
+        self.assertIn('Not a repository URL', self.clone('--upload-pack=touch x', bad)[-1]['error'])
+
+    def test_clone_env_token_only_for_github(self):
+        env = server.clone_env('https://github.com/acme/app.git', 's3cret')
+        keys = {env[f'GIT_CONFIG_KEY_{i}']: env[f'GIT_CONFIG_VALUE_{i}'] for i in range(int(env['GIT_CONFIG_COUNT']))}
+        self.assertTrue(keys['http.https://github.com/.extraheader'].startswith('AUTHORIZATION: basic '))
+        self.assertEqual(keys['core.autocrlf'], 'false')  # keeps config set by the caller
+        self.assertEqual(env['GIT_TERMINAL_PROMPT'], '0')
+        other = server.clone_env('https://gitlab.com/acme/app.git', 's3cret')
+        self.assertFalse(any('extraheader' in other.get(f'GIT_CONFIG_KEY_{i}', '') for i in range(int(other['GIT_CONFIG_COUNT']))))
+        self.assertNotIn('s3cret', ' '.join(server.clone_env('https://github.com/a/b', 's3cret').values()))  # only base64, in env
+
     def test_merge_abort(self):
         before = server.ref_hash('refs/heads/main')
         self.make_conflict()

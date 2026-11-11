@@ -11,10 +11,11 @@
  * Home's status cards come from one-shot `server.py --status` runs, so Home needs no servers.
  * Servers run with --exit-with-stdin: closing a view closes the server's stdin and it exits.
  */
-const { app, BrowserWindow, WebContentsView, dialog, ipcMain, Menu, session, shell } = require('electron');
+const { app, BrowserWindow, WebContentsView, dialog, ipcMain, Menu, safeStorage, session, shell } = require('electron');
 const { spawn } = require('node:child_process');
 const fs = require('node:fs');
 const path = require('node:path');
+const github = require('./github');
 
 const IS_WIN = process.platform === 'win32';
 const IS_MAC = process.platform === 'darwin';
@@ -32,7 +33,7 @@ const FETCH_PARALLEL = 3;
 
 // ------------------------------------------------------------------ persisted state
 
-let state = { recent: [], workspace: null, bounds: null, maximized: false };
+let state = { recent: [], workspace: null, bounds: null, maximized: false, integrations: {}, lastCloneParent: null };
 const stateFile = () => path.join(app.getPath('userData'), 'state.json');
 const samePath = (a, b) => a.toLowerCase() === b.toLowerCase();
 function loadState() {
@@ -46,6 +47,7 @@ function loadState() {
     state.workspace = seen;
   }
   delete state.session;
+  if (!state.integrations || typeof state.integrations !== 'object') state.integrations = {};
   if (SMOKE) state.workspace = SMOKE.slice();
 }
 function saveState() {
@@ -461,6 +463,107 @@ ipcMain.handle('home:move', (e, p, to) => {
   saveState();
 });
 
+// ------------------------------------------------------------------ integrations (GitHub now, Jira later)
+
+// Tokens are stored encrypted with the OS (DPAPI on Windows) and only ever used here, in main.
+function githubToken() {
+  const g = state.integrations.github;
+  if (!g || !g.token || !safeStorage.isEncryptionAvailable()) return null;
+  try { return safeStorage.decryptString(Buffer.from(g.token, 'base64')); } catch { return null; }
+}
+function integrationsStatus() {
+  const g = state.integrations.github;
+  return {
+    encryption: safeStorage.isEncryptionAvailable(),
+    github: g && g.token ? { connected: true, login: g.login, name: g.name } : { connected: false },
+    jira: { available: false }, // planned
+  };
+}
+let repoCache = null; // {at, list}
+
+ipcMain.handle('int:status', e => (homeOf(e) ? integrationsStatus() : null));
+ipcMain.handle('int:github:connect', async (e, token) => {
+  if (!homeOf(e)) return null;
+  token = typeof token === 'string' ? token.trim() : '';
+  if (!/^[\w-]{20,255}$/.test(token)) return { ok: false, error: "That doesn't look like a GitHub token." };
+  if (!safeStorage.isEncryptionAvailable()) return { ok: false, error: "Windows can't encrypt the token here, so it won't be saved." };
+  try {
+    const me = await github.whoami(token);
+    state.integrations.github = { token: safeStorage.encryptString(token).toString('base64'), login: me.login, name: me.name };
+    repoCache = null;
+    saveState();
+    return { ok: true, status: integrationsStatus() };
+  } catch (err) { return { ok: false, error: err.message }; }
+});
+ipcMain.handle('int:github:disconnect', e => {
+  if (!homeOf(e)) return null;
+  delete state.integrations.github;
+  repoCache = null;
+  saveState();
+  return integrationsStatus();
+});
+ipcMain.handle('int:github:repos', async (e, fresh) => {
+  if (!homeOf(e)) return null;
+  const token = githubToken();
+  if (!token) return { ok: false, error: 'GitHub is not connected.' };
+  if (!fresh && repoCache && Date.now() - repoCache.at < 120000) return { ok: true, repos: repoCache.list };
+  try {
+    const list = await github.listRepos(token);
+    repoCache = { at: Date.now(), list };
+    return { ok: true, repos: list };
+  } catch (err) { return { ok: false, error: err.message }; }
+});
+
+// ------------------------------------------------------------------ clone
+
+ipcMain.handle('clone:defaults', e => (homeOf(e) ? { parent: state.lastCloneParent || defaultOpenDir() } : null));
+ipcMain.handle('clone:pickParent', async (e, start) => {
+  const W = homeOf(e);
+  if (!W) return null;
+  const r = await dialog.showOpenDialog(W.win, {
+    title: 'Clone into folder', defaultPath: typeof start === 'string' ? start : defaultOpenDir(), properties: ['openDirectory', 'createDirectory'],
+  });
+  return r.canceled ? null : r.filePaths[0] || null;
+});
+/** Clone `url` into parent/name with the git on the parent folder's side; progress goes to Home. */
+ipcMain.handle('clone:run', (e, { url, parent, name } = {}) => new Promise(resolve => {
+  const W = homeOf(e);
+  if (!W) return resolve(null);
+  if (typeof url !== 'string' || !url.trim() || url.trim().startsWith('-')) return resolve({ ok: false, error: 'Enter a repository URL.' });
+  if (typeof name !== 'string' || !/^[\w.-]+$/.test(name) || /^\.+$/.test(name)) return resolve({ ok: false, error: 'Folder name: letters, numbers, ".", "-" and "_" only.' });
+  if (typeof parent !== 'string' || !parent) return resolve({ ok: false, error: 'Choose a folder to clone into.' });
+  url = url.trim();
+  const dest = path.join(parent, name), where = locate(dest);
+  let child;
+  try { child = spawnPy(where, ['--clone', url, where.path]); } catch (err) { return resolve({ ok: false, error: err.message }); }
+  // the token goes through stdin, never the command line; only for GitHub https URLs
+  const token = url.startsWith('https://github.com/') ? githubToken() : null;
+  child.stdin.end((token || '') + '\n');
+  let buf = '', result = null, err = '';
+  child.stdout.on('data', d => {
+    buf += decode(d);
+    let i;
+    while ((i = buf.indexOf('\n')) >= 0) {
+      const line = buf.slice(0, i).trim();
+      buf = buf.slice(i + 1);
+      if (!line) continue;
+      let ev;
+      try { ev = JSON.parse(line); } catch { continue; }
+      if (ev.progress && !W.win.isDestroyed()) W.win.webContents.send('clone:progress', ev.progress);
+      if (ev.done || ev.error) result = ev;
+    }
+  });
+  child.stderr.on('data', d => { err += decode(d); });
+  child.on('error', er => resolve({ ok: false, error: spawnError(where, er) }));
+  child.on('close', () => {
+    if (!result) return resolve({ ok: false, error: err.trim().split('\n').pop() || 'git clone stopped unexpectedly.' });
+    if (result.error) return resolve({ ok: false, error: result.error });
+    state.lastCloneParent = parent;
+    addToWorkspace(dest);
+    resolve({ ok: true, path: dest });
+  });
+}));
+
 // ------------------------------------------------------------------ smoke test
 
 async function smokeRun(W) {
@@ -477,6 +580,30 @@ async function smokeRun(W) {
   const cards = await W.win.webContents.executeJavaScript(
     `[...document.querySelectorAll('.card')].map(c => c.innerText.replace(/\\s+/g, ' ').trim().slice(0, 160))`);
   lines.push(`SMOKE HOME ${cards.length} cards`, ...cards.map(c => '  ' + c));
+  // the Integrations and Clone dialogs open and close without errors
+  const dlg = await W.win.webContents.executeJavaScript(`(async () => {
+    const wait = ms => new Promise(r => setTimeout(r, ms));
+    document.getElementById('intBtn').click(); await wait(500);
+    const ints = document.querySelectorAll('#dlg .icard').length;
+    document.querySelector('#dlg [data-close]').click();
+    document.getElementById('cloneBtn').click(); await wait(500);
+    const modes = document.querySelectorAll('#dlg .seg button').length, form = !!document.getElementById('clName');
+    document.querySelector('#dlg [data-close]').click();
+    return { ints, modes, form, closed: document.getElementById('dlg').hidden };
+  })()`);
+  lines.push(`SMOKE DIALOGS integrations=${dlg.ints} cloneModes=${dlg.modes} cloneForm=${dlg.form} closed=${dlg.closed}`);
+  // GG_SMOKE_CLONE="url|parent|name;...": clone through the real Home API (progress + result)
+  for (const spec of (process.env.GG_SMOKE_CLONE || '').split(';').filter(Boolean)) {
+    const [url, parent, name] = spec.split('|');
+    const t0 = Date.now();
+    const r = await W.win.webContents.executeJavaScript(`(async () => {
+      let n = 0; window.homeApi.onCloneProgress(() => n++);
+      const r = await window.homeApi.clone(${JSON.stringify({ url, parent, name })});
+      return { ...r, progress: n };
+    })()`);
+    if (!r.ok) failed = true;
+    lines.push(`SMOKE CLONE ${r.ok ? 'OK' : 'FAIL'} ${url} -> ${r.path || parent} side=${locate(parent).side} progress=${r.progress} ${Date.now() - t0}ms ${r.error || ''}`);
+  }
   for (const p of SMOKE) {
     const R = showRepo(W, p);
     const r = await R.ready;
