@@ -99,10 +99,32 @@ the branch that came in; click to jump), then the changed files.
 
 ## Desktop app
 
-Needs Node.js on Windows, plus:
-- for repos in WSL: WSL with `python3` and `git` (the tab's server runs there);
-- for repos on a Windows drive: Python 3 for Windows and Git for Windows (the server runs on
-  Windows). Set `GG_PYTHON` to `python.exe`'s full path if `python` isn't on PATH.
+### Install (Windows)
+
+Run `evolve-graph-setup-<version>.exe`. It installs for your user only (no admin), in
+`%LOCALAPPDATA%\Programs\evolve-graph`, with Start menu and desktop shortcuts; uninstall from
+Settings → Apps. The installer isn't code-signed, so SmartScreen may say "Windows protected your
+PC": **More info → Run anyway**.
+
+The app doesn't bundle git or Python. It needs:
+- for repos on a Windows drive: [Git for Windows](https://git-scm.com/download/win) (includes Git
+  Credential Manager, used by "Use git's GitHub login") and [Python 3](https://www.python.org/downloads/)
+  (tick "Add python.exe to PATH"). Set `GG_PYTHON` to `python.exe`'s full path if `python`
+  isn't on PATH;
+- for repos in WSL: WSL with `python3` and `git` (the tab's server runs there).
+
+Settings, Home and integration logins live in `%APPDATA%\evolve-graph`, so they survive
+updates and are shared with a run from source. Logins are encrypted for the Windows user who
+saved them: copying `state.json` to another PC doesn't carry them over; connect there again.
+
+**Build the installer:** `cd desktop`, `npm install`, then `npm run dist`: writes
+`desktop\dist\evolve-graph-setup-<version>.exe` (`npm run dist:dir` builds just the unpacked app
+in `dist\win-unpacked`). `server.py` and `web/` are copied next to the app (in `resources\`).
+Bump `version` in `desktop/package.json` for a new release.
+
+### Run from source
+
+Needs Node.js on Windows, plus the same git / Python as above.
 
 ```powershell
 cd D:\projetos\evolve-graph\desktop
