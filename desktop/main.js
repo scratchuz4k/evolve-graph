@@ -885,11 +885,15 @@ async function smokeRun(W) {
     } });
     setView('jira');
     renderBoard();
-    return { sections: document.querySelectorAll('#blist .sprint').length, rows: document.querySelectorAll('#blist .issue').length, boards: document.querySelectorAll('#bselect option').length };
+    document.querySelector('#blist th[data-sort="priority"]').click(); // sort by priority: Highest first
+    const firstByPrio = document.querySelector('#blist .sprint:last-child tbody tr').dataset.key;
+    document.querySelector('#blist th[data-sort="priority"]').click(); document.querySelector('#blist th[data-sort="priority"]').click(); // back to Jira's order
+    if (firstByPrio !== 'CPQ-612' || document.querySelectorAll('#blist th.on').length) return { sorted: false };
+    return { sorted: true, sections: document.querySelectorAll('#blist .sprint').length, rows: document.querySelectorAll('#blist .issue').length, boards: document.querySelectorAll('#bselect option').length };
   })()`);
   await shot('home-backlog.png');
-  lines.push(`SMOKE JIRA BOARD sections=${bd.sections} rows=${bd.rows} boards=${bd.boards}`);
-  if (bd.sections !== 3 || bd.rows !== 7 || bd.boards !== 2) failed = true;
+  lines.push(`SMOKE JIRA BOARD sections=${bd.sections} rows=${bd.rows} boards=${bd.boards} sortable=${bd.sorted}`);
+  if (!bd.sorted || bd.sections !== 3 || bd.rows !== 7 || bd.boards !== 2) failed = true;
   await wc.executeJavaScript(`setView('repos'); true`);
   // Start work on CPQ-571: the first Home repo's branches are read (real), the issue's ones listed
   const sw = await wc.executeJavaScript(`(async () => {

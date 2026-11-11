@@ -57,24 +57,37 @@
   .igroup { margin: 14px 0 6px; font-size: 11px; font-weight: 600; color: var(--mut); display: flex; gap: 8px; text-transform: uppercase; letter-spacing: .05em }
   .igroup:first-child { margin-top: 0 }
   .jrows { border: 1px solid var(--line); border-radius: 9px; overflow: hidden; background: var(--panel) }
-  .issue { display: grid; grid-template-columns: 18px 84px minmax(0,1fr) 130px 92px 80px minmax(0,150px) 112px; align-items: center; gap: 12px; padding: 9px 14px; cursor: pointer; border-bottom: 1px solid var(--line) }
-  .issue:last-child { border-bottom: 0 }
-  .issue:hover { background: var(--hov) }
   .ikey { font: 600 12px ui-monospace, "Cascadia Code", Consolas, monospace; color: var(--mut); text-decoration: none; white-space: nowrap }
   .ikey:hover { color: var(--acc); text-decoration: underline }
   .itype { width: 16px; height: 16px; border-radius: 3px; display: inline-flex; align-items: center; justify-content: center; color: #fff; font-size: 9.5px; font-weight: 800 }
   .isum { min-width: 0 }
   .isum div { overflow: hidden; text-overflow: ellipsis; white-space: nowrap }
   .isum small { display: block; font-size: 11.5px; color: var(--mut); overflow: hidden; text-overflow: ellipsis; white-space: nowrap }
-  .iprio { font-size: 12px; white-space: nowrap }
-  .iupd { font-size: 12px; color: var(--mut); white-space: nowrap }
-  .ist { justify-self: start; max-width: 100%; padding: 1px 8px; border-radius: 4px; font-size: 10.5px; font-weight: 700; text-transform: uppercase; letter-spacing: .03em; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; background: var(--btn); color: var(--mut) }
+  /* tickets table (Jira view and My issues) */
+  .jt { width: 100%; border-collapse: collapse; table-layout: fixed; font-size: 13px }
+  .jt th { position: sticky; top: 0; z-index: 1; padding: 7px 10px; text-align: left; font-size: 10.5px; font-weight: 600; text-transform: uppercase; letter-spacing: .05em; color: var(--mut); background: var(--panel); border-bottom: 1px solid var(--line); white-space: nowrap; user-select: none }
+  .jt th.sortable { cursor: pointer }
+  .jt th.sortable:hover, .jt th.on { color: var(--fg) }
+  .jt td { padding: 7px 10px; border-bottom: 1px solid var(--line); vertical-align: middle; white-space: nowrap; overflow: hidden; text-overflow: ellipsis }
+  .jt tbody tr:last-child td { border-bottom: 0 }
+  .jt tbody tr { cursor: pointer }
+  .jt tbody tr:hover td { background: var(--hov) }
+  .jt tbody tr:nth-child(even) td { background: color-mix(in srgb, var(--bg) 35%, transparent) }
+  .jt tbody tr:nth-child(even):hover td { background: var(--hov) }
+  .jt .c-type { width: 38px; padding-right: 0 } .jt .c-key { width: 96px } .jt .c-st { width: 150px } .jt .c-pri { width: 108px } .jt td.c-pri, .jt td.c-upd { font-size: 12px }
+  .jt .c-who { width: 130px } .jt .c-upd { width: 90px } .jt .c-br { width: 130px } .jt .c-go { width: 112px; text-align: right }
+  .jt td.c-type { line-height: 0 }
+  .jt .c-pri b { font-weight: 700 }
+  .jt td.c-who { display: table-cell } .jt td.c-who .iav { vertical-align: middle; margin-right: 7px }
+  .jt td.c-who span:last-child { vertical-align: middle; font-size: 12px }
+  .ist { display: inline-block; vertical-align: middle; max-width: 100%; padding: 1px 8px; border-radius: 4px; font-size: 10.5px; font-weight: 700; text-transform: uppercase; letter-spacing: .03em; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; background: var(--btn); color: var(--mut) }
   .ist.indeterminate { background: color-mix(in srgb, var(--acc) 22%, transparent); color: var(--acc) }
   .ist.done { background: color-mix(in srgb, var(--add) 20%, transparent); color: var(--add) }
+  .igo { padding: 3px 10px; font-size: 12px }
+  .jt tbody tr:hover .igo { background: var(--acc); border-color: var(--acc); color: #fff }
+  @media (max-width: 1250px) { .jt .c-pri, .jt .c-br { display: none } }
+  @media (max-width: 1000px) { .jt .c-who, .jt .c-upd { display: none } }
   .ion { font-size: 12px; color: var(--add); white-space: nowrap; overflow: hidden; text-overflow: ellipsis }
-  .igo { justify-self: end; padding: 3px 10px; font-size: 12px }
-  .issue:hover .igo { background: var(--acc); border-color: var(--acc); color: #fff }
-  @media (max-width: 1250px) { .issue { grid-template-columns: 18px 84px minmax(0,1fr) 120px 0 0 minmax(0,120px) 104px } .iprio, .iupd { visibility: hidden } }
   .hsec { display: flex; align-items: center; gap: 10px; margin: 28px 0 10px }
   .hsec h2 { margin: 0 }
   .hsec .sp { flex: 1 }
@@ -98,9 +111,7 @@
   .sgoal { font-size: 12px; color: var(--mut); margin: -4px 0 8px 24px }
   .sempty { padding: 12px 14px; color: var(--mut); font-size: 12px }
   .iav { display: inline-flex; align-items: center; justify-content: center; width: 20px; height: 20px; border-radius: 50%; color: #fff; font-size: 9px; font-weight: 700; flex: none }
-  .issue.board { grid-template-columns: 18px 84px minmax(0,1fr) 130px 92px 22px minmax(0,130px) 112px }
   .issue.done .isum div { color: var(--mut); text-decoration: line-through; text-decoration-color: color-mix(in srgb, var(--mut) 60%, transparent) }
-  @media (max-width: 1250px) { .issue.board { grid-template-columns: 18px 84px minmax(0,1fr) 120px 0 22px minmax(0,110px) 104px } }
   .icta { margin: 40px auto; max-width: 460px; padding: 24px; border: 1px dashed var(--line); border-radius: 10px; color: var(--mut); display: flex; flex-direction: column; gap: 12px; align-items: flex-start; line-height: 1.55 }
   .icta b { color: var(--fg); font-size: 15px }
   /* GitHub view */

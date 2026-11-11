@@ -415,24 +415,65 @@ function avatar(name) {
   const colors = ['#4ea1ff', '#f78c40', '#57c785', '#e05d9e', '#b388ff', '#e2b340', '#36c2c2', '#ff6b6b'];
   return `<span class="iav" style="background:${colors[Math.abs(h) % colors.length]}" title="${esc(name || 'Unassigned')}">${esc(ini)}</span>`;
 }
-// board = in the Jira view: the assignee instead of the update time
-function issueHtml(i, board) {
+// Tickets as a table. board = the Jira view: an Assignee column instead of Updated.
+// Click a column header to sort (again to reverse); the order applies to every table.
+const SORT = { col: null, dir: 1 };
+const CAT_ORDER = { indeterminate: 0, new: 1, done: 2 };
+const PRIO_ORDER = { highest: 0, high: 1, medium: 2, low: 3, lowest: 4 };
+const keyNum = k => [String(k).split('-')[0], +String(k).split('-')[1] || 0];
+const SORTERS = {
+  type: i => (i.type || '').toLowerCase(),
+  key: i => keyNum(i.key),
+  summary: i => i.summary.toLowerCase(),
+  status: i => [CAT_ORDER[i.statusCat] ?? 3, i.status.toLowerCase()],
+  priority: i => PRIO_ORDER[(i.priority || '').toLowerCase()] ?? 5,
+  assignee: i => (i.assignee ? i.assignee.name.toLowerCase() : '￿'),
+  updated: i => -i.updated,
+};
+const cmp = (a, b) => (Array.isArray(a) ? a.reduce((r, x, k) => r || cmp(x, b[k]), 0) : a < b ? -1 : a > b ? 1 : 0);
+function sorted(list) {
+  const f = SORT.col && SORTERS[SORT.col];
+  return f ? list.slice().sort((a, b) => cmp(f(a), f(b)) * SORT.dir) : list;
+}
+function issueRow(i, board) {
   const [color, glyph] = TYPE[(i.type || '').toLowerCase()] || (i.subtask ? TYPE.subtask : ['#8a909c', (i.type || '?')[0].toUpperCase()]);
   const [pg, pc] = PRIO[(i.priority || '').toLowerCase()] || ['', ''];
   const on = checkedOutIn(i.key);
-  const who = board ? (i.assignee ? avatar(i.assignee.name) : '<span class="iav" style="background:var(--btn);color:var(--mut)" title="Unassigned">–</span>')
-    : `<span class="iupd" title="Updated ${new Date(i.updated).toLocaleString()}">${rel(i.updated / 1000)}</span>`;
-  return `<div class="issue${board ? ' board' : ''}${i.statusCat === 'done' ? ' done' : ''}" data-key="${esc(i.key)}" title="Click to start work: create its branch">`
-    + `<span class="itype" style="background:${color}" title="${esc(i.type)}">${esc(glyph)}</span>`
-    + `<a class="ikey" href="${esc(i.url)}" target="_blank" title="Open in Jira">${esc(i.key)}</a>`
-    + `<div class="isum"><div title="${esc(i.summary)}">${esc(i.summary)}</div>`
-    + (i.parent ? `<small title="${esc(i.parent.summary)}">in ${esc(i.parent.key)} · ${esc(i.parent.summary)}</small>` : '') + '</div>'
-    + `<span class="ist ${esc(i.statusCat)}" title="${esc(i.status)}">${esc(i.status)}</span>`
-    + `<span class="iprio" style="color:${pc}" title="Priority: ${esc(i.priority)}">${pg ? pg + ' ' + esc(i.priority) : ''}</span>`
+  const who = board
+    ? `<td class="c-who">${i.assignee ? `${avatar(i.assignee.name)}<span>${esc(i.assignee.name.split(' ')[0])}</span>` : '<span class="mut">Unassigned</span>'}</td>`
+    : `<td class="c-upd mut" title="Updated ${new Date(i.updated).toLocaleString()}">${rel(i.updated / 1000)}</td>`;
+  return `<tr class="issue${i.statusCat === 'done' ? ' done' : ''}" data-key="${esc(i.key)}" title="Click to start work: create its branch">`
+    + `<td class="c-type"><span class="itype" style="background:${color}" title="${esc(i.type)}">${esc(glyph)}</span></td>`
+    + `<td class="c-key"><a class="ikey" href="${esc(i.url)}" target="_blank" title="Open in Jira">${esc(i.key)}</a></td>`
+    + `<td class="c-sum isum"><div title="${esc(i.summary)}">${esc(i.summary)}</div>`
+    + (i.parent ? `<small title="${esc(i.parent.summary)}">in ${esc(i.parent.key)} · ${esc(i.parent.summary)}</small>` : '') + '</td>'
+    + `<td class="c-st"><span class="ist ${esc(i.statusCat)}" title="${esc(i.status)}">${esc(i.status)}</span></td>`
+    + `<td class="c-pri" style="color:${pc}" title="Priority: ${esc(i.priority)}">${pg ? `<b>${pg}</b> ${esc(i.priority)}` : ''}</td>`
     + who
-    + `<span class="ion" title="${on.length ? 'Its branch is checked out in ' + esc(on.join(', ')) : ''}">${on.length ? '⑂ ' + esc(on.join(', ')) : ''}</span>`
-    + '<button class="btn igo" data-start>Start work</button></div>';
+    + `<td class="c-br ion" title="${on.length ? 'Its branch is checked out in ' + esc(on.join(', ')) : ''}">${on.length ? '⑂ ' + esc(on.join(', ')) : ''}</td>`
+    + '<td class="c-go"><button class="btn igo" data-start>Start work</button></td></tr>';
 }
+function issueTable(list, board) {
+  const th = (col, label, cls) => {
+    const on = col && SORT.col === col;
+    return `<th class="${cls}${col ? ' sortable' : ''}${on ? ' on' : ''}"${col ? ` data-sort="${col}" title="Sort by ${label.toLowerCase() || col}"` : ''}>`
+      + `${label}${on ? (SORT.dir > 0 ? ' ▲' : ' ▼') : ''}</th>`;
+  };
+  return '<table class="jt"><thead><tr>'
+    + th('type', '', 'c-type') + th('key', 'Key', 'c-key') + th('summary', 'Summary', 'c-sum') + th('status', 'Status', 'c-st')
+    + th('priority', 'Priority', 'c-pri') + (board ? th('assignee', 'Assignee', 'c-who') : th('updated', 'Updated', 'c-upd'))
+    + th(null, 'Branch', 'c-br') + th(null, '', 'c-go')
+    + `</tr></thead><tbody>${sorted(list).map(i => issueRow(i, board)).join('')}</tbody></table>`;
+}
+// header clicks sort every table (Home's My issues and the Jira view)
+document.addEventListener('click', e => {
+  const th = e.target.closest('.jt th[data-sort]');
+  if (!th) return;
+  const col = th.dataset.sort;
+  if (SORT.col === col) { if (SORT.dir > 0) SORT.dir = -1; else SORT.col = null; } else Object.assign(SORT, { col, dir: 1 });
+  renderIssues();
+  renderBoard();
+}, true);
 function renderIssues() {
   const box = $('ilist'), n = $('nJira');
   $('ireload').hidden = $('ifilter').hidden = !ISS.connected;
@@ -457,7 +498,7 @@ function renderIssues() {
   const groups = GROUPS.map(([cat, title]) => [title, list.filter(i => i.statusCat === cat)])
     .concat([['Other', list.filter(i => !GROUPS.some(([c]) => c === i.statusCat))]]);
   box.innerHTML = (ISS.error ? `<div class="err" style="margin-bottom:8px">${esc(ISS.error)}</div>` : '')
-    + (groups.filter(([, l]) => l.length).map(([title, l]) => `<div class="igroup">${title}<span>${l.length}</span></div><div class="jrows">${l.map(i => issueHtml(i)).join('')}</div>`).join('')
+    + (groups.filter(([, l]) => l.length).map(([title, l]) => `<div class="igroup">${title}<span>${l.length}</span></div><div class="jrows">${issueTable(l, false)}</div>`).join('')
       || `<div class="icta">${q ? 'No issues match.' : 'Nothing assigned to you that is still open. 🎉'}</div>`);
 }
 $('ilist').addEventListener('click', e => {
@@ -520,7 +561,7 @@ function sectionHtml(id, title, state, sub, goal, issues, all) {
     + (sub ? `<span class="sdates">${sub}</span>` : '')
     + `<span class="sbar">${issues.length === all.length ? all.length : `${issues.length} of ${all.length}`} issue${all.length == 1 ? '' : 's'}${prog}</span></div>`
     + (goal ? `<div class="sgoal">🎯 ${esc(goal)}</div>` : '')
-    + `<div class="jrows">${issues.map(i => issueHtml(i, true)).join('') || '<div class="sempty">No issues' + (all.length ? ' match.' : '.') + '</div>'}</div></div>`;
+    + `<div class="jrows">${issues.length ? issueTable(issues, true) : '<div class="sempty">No issues' + (all.length ? ' match.' : '.') + '</div>'}</div></div>`;
 }
 function renderBoard() {
   const box = $('blist'), on = BD.connected;
