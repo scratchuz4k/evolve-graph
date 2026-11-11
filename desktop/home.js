@@ -659,7 +659,8 @@ async function loadGithub(fresh) {
     const st = await api.integrations();
     GH.connected = st.github.connected;
     GH.login = st.github.login || '';
-    if (!GH.connected) { GH.list = null; return; }
+    if (!GH.connected) { GH.list = null; PL.data = null; renderPulls(); return; }
+    loadPulls(fresh);
     const r = await api.githubRepos(fresh);
     if (r && r.ok) Object.assign(GH, { list: r.repos, error: '' });
     else GH.error = (r && r.error) || 'Could not load your repositories.';
@@ -718,6 +719,44 @@ $('glist').addEventListener('click', e => {
 });
 $('gfilter').addEventListener('input', renderGithub);
 $('greload').addEventListener('click', () => loadGithub(true));
+
+// ------------------------------------------------------------------ GitHub view: your pull requests
+
+// Above the repositories: your open pull requests and the ones waiting for your review.
+const PL = { data: null, error: '', loading: false };
+const PR_ICON = '<svg class="pst" viewBox="0 0 16 16"><g fill="none" stroke="currentColor" stroke-width="1.4"><circle cx="4" cy="3.5" r="1.6"/><circle cx="4" cy="12.5" r="1.6"/><circle cx="12" cy="12.5" r="1.6"/><path d="M4 5.1v5.8M12 10.9V6.5a2 2 0 0 0-2-2H7.8"/><path d="M9.3 3 7.8 4.5 9.3 6" stroke-linejoin="round"/></g></svg>';
+async function loadPulls(fresh) {
+  if (PL.loading || !api.githubPulls) return;
+  PL.loading = true;
+  try {
+    const r = await api.githubPulls(fresh);
+    if (r && r.ok) Object.assign(PL, { data: { mine: r.mine, review: r.review }, error: '' });
+    else if (r && r.notConnected) PL.data = null;
+    else PL.error = (r && r.error) || 'Could not load your pull requests.';
+  } finally {
+    PL.loading = false;
+    renderPulls();
+  }
+}
+function renderPulls() {
+  const box = $('gprs');
+  if (!GH.connected || (!PL.data && !PL.error)) { box.innerHTML = ''; return; }
+  const q = $('gfilter').value.trim().toLowerCase();
+  const keep = p => !q || p.title.toLowerCase().includes(q) || p.repo.toLowerCase().includes(q) || String(p.number) === q.replace('#', '');
+  const row = (p, who) => `<a class="prow ${p.state}" href="${esc(p.url)}" target="_blank" title="Open on GitHub">${PR_ICON}`
+    + `<div style="min-width:0"><div class="prt">${esc(p.title)}</div><div class="prm">${esc(p.repo)} #${p.number}${who && p.author ? ' · by ' + esc(p.author) : ''}`
+    + `${p.state === 'draft' ? ' · draft' : ''}${p.comments ? ` · ${p.comments} comment${p.comments === 1 ? '' : 's'}` : ''}</div></div>`
+    + `<span class="prm">updated ${rel(p.updated / 1000)}</span></a>`;
+  const group = (title, list, who) => {
+    const shown = list.filter(keep);
+    return `<div class="igroup">${title}<span>${shown.length}</span></div>`
+      + (shown.length ? `<div class="jrows">${shown.map(p => row(p, who)).join('')}</div>` : `<div class="mut" style="font-size:12px">${q ? 'None match.' : 'None open.'}</div>`);
+  };
+  box.innerHTML = PL.error && !PL.data ? `<div class="err">${esc(PL.error)}</div>`
+    : group('My pull requests', PL.data.mine, false) + group('Review requested', PL.data.review, true);
+}
+$('gfilter').addEventListener('input', renderPulls);
+$('views').addEventListener('click', e => { if (e.target.closest('[data-view="github"]') && GH.connected) loadPulls(false); });
 
 // ------------------------------------------------------------------ views: Repositories, Jira, GitHub
 

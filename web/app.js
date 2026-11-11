@@ -538,12 +538,19 @@ async function autoFetchTick() {
   }
 }
 const doPull = () => runAction('pull', 'Pull', () => post('/api/pull', { mode: S.pullMode }));
-const doPush = () => runAction('push', 'Push', async () => {
-  const r = await post('/api/push');
-  if (!r.needsUpstream) return r;
-  if (!await confirmModal(`Publish ${r.branch}?`, `Branch "${r.branch}" has no upstream yet.\n\nPush it to ${r.remote} and track ${r.remote}/${r.branch}?`, 'Push')) return null;
-  return post('/api/push', { setUpstream: true });
-});
+const doPush = async () => {
+  let pushed = false;
+  await runAction('push', 'Push', async () => {
+    let r = await post('/api/push');
+    if (r.needsUpstream) {
+      if (!await confirmModal(`Publish ${r.branch}?`, `Branch "${r.branch}" has no upstream yet.\n\nPush it to ${r.remote} and track ${r.remote}/${r.branch}?`, 'Push')) return null;
+      r = await post('/api/push', { setUpstream: true });
+    }
+    pushed = true;
+    return r;
+  });
+  if (pushed) offerPr();
+};
 function doCommit() {
   const dr = S.draft, d = S.detail;
   const finishing = d && (d.op === 'merge' || d.op === 'cherry-pick');
@@ -718,6 +725,7 @@ function refActions(r) {
         ? { label: 'Pull' + behind, disabled: !r.upstream || r.gone, action: doPull }
         : { label: r.upstream && !r.gone ? `Fast-forward from ${r.upstream}${behind}` : 'Fast-forward (no upstream)', disabled: !r.upstream || r.gone, action: () => doFF(r.name) },
       ...mergeItems('branch', r.name, r.short),
+      ...prItems(r),
       { sep: true },
       { label: `New branch from ${r.short}…`, action: () => doCreateBranch(r.target, r.short) },
       { label: 'Copy branch name', action: () => copyText(r.name) },
@@ -731,6 +739,7 @@ function refActions(r) {
         ? { label: local.current ? `${r.short} is checked out` : `Check out ${r.short}`, disabled: local.current, action: () => doCheckout({ branch: local.name }) }
         : { label: `Check out as local branch ${r.short}`, action: () => doCheckout({ remote: r.name }) },
       ...mergeItems('remote', r.name, r.name),
+      ...prItems(r),
       { sep: true },
       { label: 'Copy branch name', action: () => copyText(r.name) },
     ];
@@ -971,7 +980,7 @@ function closeDiff() {
 function renderSidebar() {
   if (drag) { S.sidebarPending = true; return; } // re-rendering would cancel the drag in progress
   const q = S.sbq.toLowerCase(), ok = r => !q || r.name.toLowerCase().includes(q);
-  const item = r => `<div class="sb-item${r.current ? ' cur' : ''}${S.idx.has(r.target) ? '' : ' off'}" data-t="${r.target}" data-kind="${r.type}" data-name="${esc(r.name)}"${r.type === 'tag' ? '' : ' draggable="true"'} title="${esc(r.name)}${r.upstream ? ' → ' + esc(r.upstream) : ''}${r.type === 'tag' ? '' : '\nDouble-click to check out, drag onto a branch to merge, right-click for more'}"><span class="nm">${esc(r.short)}</span><span class="ab">${r.gone ? 'gone' : (r.ahead ? '↑' + r.ahead : '') + (r.behind ? ' ↓' + r.behind : '')}</span></div>`;
+  const item = r => `<div class="sb-item${r.current ? ' cur' : ''}${S.idx.has(r.target) ? '' : ' off'}" data-t="${r.target}" data-kind="${r.type}" data-name="${esc(r.name)}"${r.type === 'tag' ? '' : ' draggable="true"'} title="${esc(r.name)}${r.upstream ? ' → ' + esc(r.upstream) : ''}${r.type === 'tag' ? '' : '\nDouble-click to check out, drag onto a branch to merge, right-click for more'}"><span class="nm">${esc(r.short)}</span>${prBadge(r)}<span class="ab">${r.gone ? 'gone' : (r.ahead ? '↑' + r.ahead : '') + (r.behind ? ' ↓' + r.behind : '')}</span></div>`;
   const sec = (key, title, list, inner) => `<details data-k="${key}"${S.closed.has(key) ? '' : ' open'}><summary>${title}<span class="cnt">${list.length}</span></summary>${inner}</details>`;
   const loc = S.refs.filter(r => r.type === 'branch' && ok(r));
   const rem = S.refs.filter(r => r.type === 'remote' && ok(r));
@@ -993,6 +1002,153 @@ function renderHeader() {
   $('#repo').title = st.path + '\n' + (st.branch || (st.head ? 'detached @ ' + st.head.slice(0, 7) : 'no commits')) + (st.op ? ` · ${st.op} in progress` : '');
   document.title = st.repo + ' · git-graph';
 }
+
+// ------------------------------------------------------------------ GitHub pull requests (desktop app)
+
+// Each branch of a GitHub remote shows its pull request (local branches: their upstream's).
+// The desktop app's main process asks GitHub; this page never sees the token.
+const PR = { on: DESKTOP && !!window.pullRequests, prs: {}, github: false, sig: '', at: 0, loading: null, warned: false };
+const PR_IC = '<svg class="ic" viewBox="0 0 16 16"><g fill="none" stroke="currentColor" stroke-width="1.4"><circle cx="4" cy="3.5" r="1.6"/><circle cx="4" cy="12.5" r="1.6"/><circle cx="12" cy="12.5" r="1.6"/><path d="M4 5.1v5.8M12 10.9V6.5a2 2 0 0 0-2-2H7.8"/><path d="M9.3 3 7.8 4.5 9.3 6" stroke-linejoin="round"/></g></svg>';
+const prOf = r => PR.prs[`${r.type}:${r.name}`];
+function prBadge(r) {
+  const p = PR.on && (r.type === 'branch' || r.type === 'remote') && prOf(r);
+  if (!p) return '';
+  const tip = `Pull request #${p.number} (${p.state}): ${p.title}\n${p.head.ref} → ${p.base.ref}${p.author ? ' · by ' + p.author : ''}\nClick to open on GitHub`;
+  return `<a class="prb ${p.state}" data-pr href="${esc(p.url)}" target="_blank" draggable="false" title="${esc(tip)}">${PR_IC}${p.number}</a>`;
+}
+/** Asks again when the branches changed, a minute passed, or `fresh` (after Push / Create). */
+async function loadPrs(fresh) {
+  if (!PR.on || !S.refs.length) return;
+  while (PR.loading) await PR.loading;
+  const refs = S.refs.filter(r => r.type === 'branch' || r.type === 'remote')
+    .map(({ type, name, short, remote, upstream, gone, target }) => ({ type, name, short, remote, upstream, gone, target }));
+  const sig = refs.map(r => `${r.type}:${r.name}>${r.upstream || ''}@${r.target}`).join('|');
+  if (!fresh && sig === PR.sig && Date.now() - PR.at < 60000) return;
+  PR.sig = sig; PR.at = Date.now();
+  PR.loading = (async () => {
+    let r = null;
+    try { r = await window.pullRequests.list(refs, !!fresh); } catch { /* main process predates PRs */ }
+    if (r && r.ok) Object.assign(PR, { prs: r.prs, github: r.github });
+    else if (r && r.notConnected) Object.assign(PR, { prs: {}, github: false });
+    else if (r && !PR.warned) { PR.warned = true; toast(`Pull requests: ${lastLine(r.error)}`); }
+    renderSidebar();
+  })();
+  try { await PR.loading; } finally { PR.loading = null; }
+}
+setInterval(() => { if (!document.hidden) loadPrs(); }, 60000);
+
+/** Context menu entries for a branch: open its pull request, or create one. */
+function prItems(r) {
+  if (!PR.on || !PR.github) return [];
+  const p = prOf(r), live = p && (p.state === 'open' || p.state === 'draft');
+  const onGithub = r.type === 'remote' || (r.upstream && !r.gone);
+  return [
+    { sep: true },
+    ...(p ? [{ label: `Open pull request #${p.number} (${p.state})`, action: () => window.open(p.url) }] : []),
+    ...(live ? [] : [onGithub ? { label: 'Create pull request…', action: () => openPrDrawer(r) } : { label: 'Create pull request (push the branch first)', disabled: true }]),
+  ];
+}
+/** After a Push: offer a pull request for the branch when it has none open yet. */
+async function offerPr() {
+  if (!PR.on) return;
+  const cur = S.refs.find(r => r.type === 'branch' && r.current);
+  if (!cur || !cur.upstream || cur.gone || /^(main|master|develop|dev|trunk)$/.test(cur.name)) return;
+  await loadPrs(true);
+  const p = prOf(cur);
+  if (!PR.github || (p && (p.state === 'open' || p.state === 'draft'))) return; // the badge shows it
+  toastAction(`Pushed ${cur.short} to ${cur.upstream}.`, 'Create pull request…', () => openPrDrawer(cur), 12000);
+}
+function toastAction(m, label, fn, ms = 8000) {
+  const t = $('#toast');
+  t.innerHTML = `${esc(m)} <button class="btn sm tact">${esc(label)}</button>`;
+  t.querySelector('button').onclick = () => { t.style.display = 'none'; fn(); };
+  t.style.display = 'block';
+  clearTimeout(toast.t); toast.t = setTimeout(() => t.style.display = 'none', ms);
+}
+
+// The Create pull request drawer: base repository (a fork's parent first) and branch, title,
+// description, draft. Title and description come from the Jira issue in the branch name if any.
+const PD = { ref: null, data: null, busy: false, tok: 0 };
+async function openPrDrawer(r) {
+  const tok = ++PD.tok;
+  Object.assign(PD, { ref: { type: r.type, name: r.name, short: r.short, remote: r.remote, upstream: r.upstream, gone: r.gone }, data: null, busy: false });
+  $('#prsub').textContent = r.type === 'remote' ? r.name : r.short;
+  $('#prbody').innerHTML = '<div class="mut prwait">Asking GitHub…</div>';
+  $('#prerr').textContent = '';
+  $('#prgo').disabled = true;
+  $('#prd').hidden = false;
+  requestAnimationFrame(() => document.body.classList.add('prd-open'));
+  let d;
+  try { d = await window.pullRequests.defaults(PD.ref); } catch (e) { d = { ok: false, error: e.message }; }
+  if (tok !== PD.tok || $('#prd').hidden) return;
+  if (!d || !d.ok) {
+    $('#prbody').innerHTML = `<div class="prerr">${esc(d && d.notConnected ? 'Connect GitHub on Home (Integrations) first.' : (d && d.error) || 'GitHub did not answer.')}</div>`;
+    return;
+  }
+  PD.data = d;
+  const t0 = d.targets[0];
+  $('#prbody').innerHTML = `<div class="prf"><label>From</label><div class="prfrom"><code class="bn">${esc(d.head.slug)}</code><code class="bn">${esc(d.head.branch)}</code></div></div>`
+    + `<div class="prf"><label for="prrepo">Into</label>${d.targets.length > 1
+      ? `<select id="prrepo">${d.targets.map((t, i) => `<option value="${i}">${esc(t.slug)}${i === 0 && t.slug !== d.head.slug ? ' (parent)' : ''}</option>`).join('')}</select>`
+      : `<div class="prfrom"><code class="bn">${esc(t0.slug)}</code></div>`}</div>`
+    + '<div class="prf"><label for="prbase">Base branch</label><select id="prbase"></select></div>'
+    + `<div class="prf"><label for="prtitle">Title</label><input id="prtitle" autocomplete="off" value="${esc(d.title)}"></div>`
+    + `<div class="prf"><label for="prdesc">Description</label><textarea id="prdesc" rows="9" placeholder="What changed and why (Markdown)">${esc(d.body)}</textarea></div>`
+    + '<label class="chk"><input type="checkbox" id="prdraft"> Create as a draft</label>'
+    + (d.issue ? `<div class="mut prjira">Title and description from Jira <a href="${esc(d.issue.url)}" target="_blank">${esc(d.issue.key)}</a></div>` : '');
+  fillBases();
+  $('#prgo').disabled = false;
+  const ti = $('#prtitle');
+  ti.focus();
+  ti.setSelectionRange(ti.value.length, ti.value.length);
+}
+const prTarget = () => PD.data.targets[$('#prrepo') ? +$('#prrepo').value : 0];
+function fillBases() {
+  const t = prTarget(), same = t.slug.toLowerCase() === PD.data.head.slug.toLowerCase();
+  const names = t.branches.filter(b => !(same && b === PD.data.head.branch));
+  if (!names.includes(t.defaultBranch)) names.unshift(t.defaultBranch);
+  // the base used last time for this repository (e.g. dev), else its default branch
+  let last = null;
+  try { last = localStorage.getItem('gg:prBase:' + t.slug.toLowerCase()); } catch { /* storage unavailable */ }
+  const pick = last && names.includes(last) && !(same && last === PD.data.head.branch) ? last : t.defaultBranch;
+  $('#prbase').innerHTML = names.map(b => `<option${b === pick ? ' selected' : ''}>${esc(b)}</option>`).join('');
+}
+function closePrDrawer() {
+  PD.tok++;
+  document.body.classList.remove('prd-open');
+  $('#prd').hidden = true;
+}
+async function submitPr() {
+  if (!PD.data || PD.busy) return;
+  const t = prTarget(), title = $('#prtitle').value.trim();
+  if (!title) { $('#prerr').textContent = 'Enter a title.'; $('#prtitle').focus(); return; }
+  PD.busy = true;
+  $('#prgo').disabled = true;
+  $('#prgo').textContent = 'Creating…';
+  $('#prerr').textContent = '';
+  let r;
+  try {
+    r = await window.pullRequests.create({ ref: PD.ref, slug: t.slug, base: $('#prbase').value, title, body: $('#prdesc').value, draft: $('#prdraft').checked });
+  } catch (e) { r = { ok: false, error: e.message }; }
+  PD.busy = false;
+  $('#prgo').disabled = false;
+  $('#prgo').textContent = 'Create pull request';
+  if (!r || !r.ok) { $('#prerr').textContent = (r && r.error) || 'GitHub did not answer.'; return; }
+  try { localStorage.setItem('gg:prBase:' + t.slug.toLowerCase(), r.pr.base.ref); } catch { /* storage unavailable */ }
+  closePrDrawer();
+  toastAction(`Opened pull request #${r.pr.number}${r.pr.state === 'draft' ? ' (draft)' : ''}.`, 'Open on GitHub', () => window.open(r.pr.url), 12000);
+  loadPrs(true);
+}
+function prKey(e, inp) {
+  if (e.key === 'Escape') { e.preventDefault(); if (inp && e.target.id === 'prdesc') e.target.blur(); else closePrDrawer(); }
+  else if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) { e.preventDefault(); submitPr(); }
+  else if (e.key === 'Enter' && e.target.id === 'prtitle') { e.preventDefault(); $('#prdesc').focus(); }
+}
+$('#prd').addEventListener('click', e => { if (e.target.id === 'prd') closePrDrawer(); });
+$('#prx').addEventListener('click', closePrDrawer);
+$('#prcancel').addEventListener('click', closePrDrawer);
+$('#prgo').addEventListener('click', submitPr);
+$('#prbody').addEventListener('change', e => { if (e.target.id === 'prrepo') fillBases(); });
 
 // ------------------------------------------------------------------ search
 
@@ -1046,6 +1202,7 @@ async function load(first) {
     renderSidebar();
     renderActions();
     if (DESKTOP && window.gitGraph.report) window.gitGraph.report({ branch: st.branch, op: st.op }); // tab bar
+    loadPrs(); // badges: only asks GitHub when the branches changed or a minute passed
     if (first) {
       const hi = S.idx.get(st.dirty ? 'WIP' : st.head);
       render();
@@ -1206,6 +1363,7 @@ const sideStash = e => { const it = e.target.closest('.sb-item.stash'); return i
 $('#side').addEventListener('click', e => {
   const s = sideStash(e);
   if (s) return showStash(s);
+  if (e.target.closest('[data-pr]')) return; // the PR badge is a link: it opens on GitHub
   const it = e.target.closest('.sb-item');
   if (it) jump(it.dataset.t);
 });
@@ -1214,7 +1372,7 @@ $('#side').addEventListener('dblclick', e => {
   const s = sideStash(e);
   if (s) { if (!(S.state && S.state.readOnly)) doStashApply(s, false); return; }
   const r = sideRef(e);
-  if (!r || (S.state && S.state.readOnly) || r.type === 'tag') return;
+  if (!r || (S.state && S.state.readOnly) || r.type === 'tag' || e.target.closest('[data-pr]')) return;
   const first = refActions(r)[0];
   if (!first.disabled) first.action();
 });
@@ -1322,6 +1480,7 @@ document.addEventListener('keydown', e => {
     else if (e.key === 'Enter' && e.target.id === 'minput') { e.preventDefault(); closeModal(true); }
     return;
   }
+  if (!$('#prd').hidden) { prKey(e, inp); return; }
   if (msg && e.key === 'Enter' && (e.ctrlKey || e.metaKey)) { e.preventDefault(); doCommit(); return; }
   if (msg && e.key === 'Enter' && e.target.id === 'csum') { e.preventDefault(); $('#cdesc').focus(); return; }
   if (e.key === 'Escape') {

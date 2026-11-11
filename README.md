@@ -189,7 +189,32 @@ npm run shortcut     # adds "git-graph" to the Start menu (remove: scripts\insta
     `server.py --start-branch REPO NAME BASE [--fetch]` on the repository's side.
 - **GitHub view**: your GitHub repositories, split into **On Home** (matched by the origin URL of
   your Home repositories: **Open**) and **Not cloned** (**Clone…** opens Clone with it picked).
-  Search box, ↻ reloads.
+  Above them **My pull requests** (open, yours) and **Review requested** (open, waiting for
+  your review), from GitHub's search; click one to open it on GitHub. Search box filters all
+  three, ↻ reloads.
+
+**Pull requests** (repository view, with GitHub connected)
+- Each sidebar branch on a GitHub remote shows its pull request: a pill with the number,
+  green = open, grey = draft, purple = merged, red = closed. Hover for the title and base;
+  click to open it in the default browser. A local branch shows its upstream's pull request;
+  remote branches (`origin/x`) their own. The open one wins over older merged/closed ones; a
+  merged or closed one shows only while the branch is still at that pull request's last commit
+  (so a long-lived `dev` that moved on isn't marked merged).
+- Pull requests are listed once per GitHub remote (every open one plus the 100 most recently
+  updated), plus a fork's parent repository, where its pull requests usually go. Cached about
+  a minute; asked again when the branches change, after Push and after Create.
+- **Create pull request…**: offered after a Push (for a branch with no open pull request; not
+  for main/master/dev/develop/trunk), and from right-click on a branch that has an upstream (or
+  a remote branch) and no open pull request. A drawer with the base repository (a fork's
+  parent first), base branch (the one used last time for that repository, else its default
+  branch), title, description and **Create as a draft**; Ctrl+Enter creates. When the branch
+  name carries a Jira issue key (as Start work names branches) and Jira is connected, the title
+  is `KEY: summary` and the description links the issue; without Jira the title is `KEY: words
+  of the branch name`. GitHub's own refusals ("A pull request
+  already exists…", "No commits between…") are shown as they are.
+- Right-click a branch with a pull request → **Open pull request #N**.
+- The main process makes the GitHub calls; repository pages only get the results. The
+  repository's remotes are read with `server.py --remotes REPO` on its side.
 - **Clone…** (Home view): pick from your GitHub repositories (search, private/fork/archived
   tags, most recently pushed first) or paste any URL (https, ssh, `git@host:path`, or a local
   path). Choose the folder name and the folder to clone into (starts at the last one used),
@@ -253,7 +278,7 @@ installed window still needs the server running; the Electron app doesn't.
 npm test             # both suites
 npm run test:py      # API tests against throwaway repos, in WSL
 npm run test:py:win  # the same tests with Windows Python + Git for Windows
-npm run test:js      # graph layout, conflict parser, GitHub sign-in (faked network) tests
+npm run test:js      # graph layout, conflict parser, GitHub sign-in and pull requests, Jira (faked network) tests
 ```
 
 ## Layout
@@ -263,21 +288,21 @@ git-graph          CLI launcher (works through a symlink)
 server.py          HTTP server + JSON API (all git calls live here)
 web/index.html     page shell
 web/style.css      styles, dark default + light via prefers-color-scheme
-web/app.js         UI: virtualized commit list, sidebar, commit drawer, diff view, search
+web/app.js         UI: virtualized commit list, sidebar, commit drawer, diff view, search, pull request badges + drawer
 web/layout.js      lane algorithm (pure function, unit tested)
 web/conflict.js    conflict-marker parser for the conflict editor (unit tested)
 web/sw.js          service worker for the browser install (not used in Electron)
 web/manifest.webmanifest, web/icon*.{svg,png}
 desktop/main.js    Electron main: windows, Home, repo views (one server each), status runs, menu
-desktop/preload.js window.gitGraph (all pages) and window.homeApi (Home only) bridges
-desktop/home.*     Home: views (repository cards, Jira issues + Start work, GitHub repositories), add / remove / reorder, Integrations, Clone
-desktop/github.js  GitHub: device-flow sign-in, git's login, who am I, list repositories (main process only)
+desktop/preload.js window.gitGraph (all pages), window.homeApi (Home only) and window.pullRequests (repo views) bridges
+desktop/home.*     Home: views (repository cards, Jira issues + Start work, GitHub repositories and pull requests), add / remove / reorder, Integrations, Clone
+desktop/github.js  GitHub: device-flow sign-in, git's login, who am I, list repositories, pull requests: branch matching, create, search (main process only)
 desktop/jira.js    Jira Cloud: who am I, my open issues, branch names from a template (main process only)
 desktop/start.*    welcome / loading / error screen
 desktop/build/icon.ico
 desktop/scripts/install-shortcut.ps1
 scripts/make_icons.py   renders PNG + ICO icons (npm run icons)
-tests/             test_server.py (unittest); layout, conflict, github, jira .test.js (node:test)
+tests/             test_server.py (unittest); layout, conflict, github, github-pulls, jira .test.js (node:test)
 ```
 
 ## API

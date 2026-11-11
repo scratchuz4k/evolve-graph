@@ -32,6 +32,7 @@ contextBridge.exposeInMainWorld('homeApi', {
   onGithubDeviceDone: cb => ipcRenderer.on('int:github:deviceDone', (_, r) => cb(r)),
   githubDisconnect: () => ipcRenderer.invoke('int:github:disconnect'),
   githubRepos: fresh => ipcRenderer.invoke('int:github:repos', !!fresh),
+  githubPulls: fresh => ipcRenderer.invoke('int:github:pulls', !!fresh),
   // Jira: the API token goes in once (connect) and never comes back out
   jiraConnect: creds => ipcRenderer.invoke('int:jira:connect', creds),
   jiraDisconnect: () => ipcRenderer.invoke('int:jira:disconnect'),
@@ -49,4 +50,11 @@ contextBridge.exposeInMainWorld('homeApi', {
   clonePickParent: start => ipcRenderer.invoke('clone:pickParent', start),
   clone: opts => ipcRenderer.invoke('clone:run', opts),
   onCloneProgress: cb => ipcRenderer.on('clone:progress', (_, text) => cb(text)),
+});
+
+// GitHub pull requests in repo views (branch badges, Create pull request); main.js refuses Home
+contextBridge.exposeInMainWorld('pullRequests', {
+  list: (refs, fresh) => ipcRenderer.invoke('pr:list', refs, !!fresh),
+  defaults: ref => ipcRenderer.invoke('pr:defaults', ref),
+  create: opts => ipcRenderer.invoke('pr:create', opts),
 });

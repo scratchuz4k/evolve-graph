@@ -630,6 +630,16 @@ class WriteTest(unittest.TestCase):
                               '--branches', self.repo], capture_output=True, text=True, stdin=subprocess.DEVNULL, timeout=60)
         self.assertEqual(json.loads(out.stdout)['current'], 'main')
 
+    def test_list_remotes(self):
+        sh(self.repo, 'remote', 'add', 'upstream', 'https://github.com/acme/app.git')
+        r = server.list_remotes(self.repo)
+        self.assertEqual((r['ok'], r['default']), (True, 'origin'))
+        self.assertEqual(r['remotes'], [{'name': 'origin', 'url': self.origin}, {'name': 'upstream', 'url': 'https://github.com/acme/app.git'}])
+        out = subprocess.run([sys.executable, os.path.join(os.path.dirname(server.__file__), 'server.py'),
+                              '--remotes', self.repo], capture_output=True, text=True, stdin=subprocess.DEVNULL, timeout=60)
+        self.assertEqual(json.loads(out.stdout)['default'], 'origin')
+        self.assertEqual(server.list_remotes(os.path.join(self.tmp, 'nope'))['error'], 'Folder not found')
+
     def test_start_branch_refusals(self):
         self.assertIn('not a valid branch name', server.start_branch(self.repo, 'bad name', 'main')['error'])
         self.assertIn('No branch "dev"', server.start_branch(self.repo, 'CPQ-1-x', 'dev')['error'])

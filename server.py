@@ -1212,6 +1212,19 @@ def list_branches(path):
             'remote_name': 'origin' if 'origin' in rems else (rems or [None])[0]}
 
 
+def list_remotes(path):
+    """git-graph --remotes REPO: the remotes and their URLs (pull requests in the desktop app)."""
+    global REPO
+    r = subprocess.run(['git', '-C', path, 'rev-parse', '--show-toplevel'],
+                       capture_output=True, text=True, stdin=subprocess.DEVNULL)
+    if r.returncode:
+        return {'ok': False, 'error': 'Not a git repository' if os.path.isdir(path) else 'Folder not found'}
+    REPO = r.stdout.strip()
+    rems = remotes()
+    return {'ok': True, 'remotes': [{'name': n, 'url': git('remote', 'get-url', n, check=False).strip()} for n in rems],
+            'default': 'origin' if 'origin' in rems else (rems or [None])[0]}
+
+
 def main(argv=None):
     global REPO, DEV, READ_ONLY
     argv = sys.argv if argv is None else argv
@@ -1219,6 +1232,9 @@ def main(argv=None):
         return clone_cli(argv[2], argv[3])
     if len(argv) == 3 and argv[1] == '--branches':
         print(json.dumps(list_branches(argv[2])), flush=True)
+        return
+    if len(argv) == 3 and argv[1] == '--remotes':
+        print(json.dumps(list_remotes(argv[2])), flush=True)
         return
     if len(argv) >= 5 and argv[1] == '--start-branch':
         # git-graph --start-branch REPO NAME BASE [--fetch]: print start_branch() as JSON and exit

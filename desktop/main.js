@@ -740,6 +740,146 @@ ipcMain.handle('jira:start', async (e, { repo, project, branch, base, fetch } = 
   return res;
 });
 
+// ------------------------------------------------------------------ GitHub pull requests
+
+/*
+ * Repo views: a PR badge on each branch of a GitHub remote, and Create pull request. Home: your
+ * open pull requests and the ones waiting for your review. Everything cached about a minute.
+ */
+const remoteCache = new Map(); // repo path (lowercase) -> {at, remotes: {name: "owner/name"}, fallback}
+const pullCache = new Map();   // "owner/name" (lowercase) -> {at, list}
+const infoCache = new Map();   // "owner/name" (lowercase) -> {at, info}
+let myPullsCache = null;       // {at, data}
+
+/** A repository's GitHub remotes and its default remote (git-graph --remotes on its side). */
+async function repoGithubRemotes(repo, fresh) {
+  const k = repo.toLowerCase(), c = remoteCache.get(k);
+  if (!fresh && c && Date.now() - c.at < 60000) return c;
+  const r = await runOnce(repo, ['--remotes'], 60000, 'reading the remotes');
+  if (!r.ok) throw new Error(r.error || 'Could not read the remotes.');
+  const v = { at: Date.now(), remotes: github.githubRemotes(r.remotes), fallback: r.default || 'origin' };
+  remoteCache.set(k, v);
+  return v;
+}
+async function repoInfoCached(token, slug) {
+  const k = slug.toLowerCase(), c = infoCache.get(k);
+  if (c && Date.now() - c.at < 3600000) return c.info;
+  const info = await github.repoInfo(token, slug);
+  infoCache.set(k, { at: Date.now(), info });
+  return info;
+}
+/**
+ * Pull requests of a repository's GitHub remotes and, for a fork, of its parent (where its
+ * pull requests usually go). One unreachable repository doesn't hide the others' pull requests.
+ */
+async function remotePulls(token, remotes, fresh) {
+  const slugs = new Map();
+  for (const s of Object.values(remotes)) slugs.set(s.toLowerCase(), s);
+  await Promise.all([...slugs.values()].map(async s => {
+    try { const i = await repoInfoCached(token, s); if (i.parent) slugs.set(i.parent.slug.toLowerCase(), i.parent.slug); } catch { /* listed below */ }
+  }));
+  const errors = [];
+  const lists = await Promise.all([...slugs.entries()].map(async ([k, slug]) => {
+    const c = pullCache.get(k);
+    if (!fresh && c && Date.now() - c.at < 60000) return c.list;
+    try {
+      const list = await github.repoPulls(token, slug);
+      pullCache.set(k, { at: Date.now(), list });
+      return list;
+    } catch (err) {
+      if (err.status === 401) throw err;
+      errors.push(`${slug}: ${err.message}`);
+      return [];
+    }
+  }));
+  return { list: lists.flat(), error: errors.join('\n') || null };
+}
+/** Sidebar refs from a repo page, reduced to what the matching reads. */
+const str = v => (typeof v === 'string' ? v : '');
+function cleanRef(r) {
+  if (!r || (r.type !== 'branch' && r.type !== 'remote')) return null;
+  return { type: r.type, name: str(r.name), short: str(r.short), remote: str(r.remote), upstream: str(r.upstream) || null, gone: !!r.gone, target: str(r.target) || null };
+}
+async function prToken() {
+  try { return await githubToken(); } catch { return null; }
+}
+
+/** {ok, github, prs: {"branch:feat" | "remote:origin/feat": pull request}} for a repo view's refs. */
+ipcMain.handle('pr:list', async (e, refs, fresh) => {
+  const R = senderRepo(e);
+  if (!R) return null;
+  const token = await prToken();
+  if (!token) return { ok: false, notConnected: true };
+  try {
+    const { remotes, fallback } = await repoGithubRemotes(R.repo, fresh);
+    if (!Object.keys(remotes).length) return { ok: true, github: false, prs: {} };
+    const { list, error } = await remotePulls(token, remotes, fresh);
+    const clean = (Array.isArray(refs) ? refs.slice(0, 5000) : []).map(cleanRef).filter(Boolean);
+    return { ok: true, github: true, prs: github.branchPulls(clean, remotes, list, fallback), error };
+  } catch (err) {
+    gitTokenCache = null; // git's login may have been renewed: read it again next time
+    return { ok: false, error: err.message };
+  }
+});
+/**
+ * What Create pull request suggests for a branch: where it is on GitHub, the repositories it can
+ * go into (a fork's parent first) with their branches, and a title and body (from the Jira
+ * issue the branch name carries, when Jira is connected).
+ */
+ipcMain.handle('pr:defaults', async (e, ref) => {
+  const R = senderRepo(e);
+  if (!R) return null;
+  const token = await prToken();
+  if (!token) return { ok: false, notConnected: true };
+  try {
+    const { remotes, fallback } = await repoGithubRemotes(R.repo);
+    const head = github.refHead(cleanRef(ref), remotes, fallback);
+    if (!head) return { ok: false, error: 'This branch is not on GitHub. Push it first.' };
+    const info = await repoInfoCached(token, head.slug);
+    const targets = await Promise.all([info.parent, { slug: info.slug, defaultBranch: info.defaultBranch }].filter(Boolean)
+      .map(async t => ({ ...t, branches: await github.repoBranches(token, t.slug) })));
+    let issue = null;
+    const creds = jiraCreds();
+    if (creds) {
+      for (const key of github.issueKeysIn(head.branch)) {
+        try { issue = jira.mapIssue(creds, await jira.call(creds, `/rest/api/3/issue/${key}?fields=summary,issuetype,project`)); break; } catch { /* not an issue */ }
+      }
+    }
+    return { ok: true, head, targets, ...github.pullText(head.branch, issue), issue: issue && { key: issue.key, url: issue.url } };
+  } catch (err) { return { ok: false, error: err.message }; }
+});
+ipcMain.handle('pr:create', async (e, opts = {}) => {
+  const R = senderRepo(e);
+  if (!R || !opts || typeof opts !== 'object') return null;
+  const token = await prToken();
+  if (!token) return { ok: false, notConnected: true };
+  try {
+    const { remotes, fallback } = await repoGithubRemotes(R.repo);
+    const head = github.refHead(cleanRef(opts.ref), remotes, fallback);
+    if (!head) return { ok: false, error: 'This branch is not on GitHub. Push it first.' };
+    const slug = str(opts.slug);
+    const pr = await github.createPull(token, { slug, head, base: str(opts.base), title: str(opts.title), body: str(opts.body), draft: !!opts.draft });
+    pullCache.delete(slug.toLowerCase());
+    myPullsCache = null;
+    return { ok: true, pr };
+  } catch (err) { return { ok: false, error: err.message }; }
+});
+/** Home's GitHub view: {mine, review}. */
+ipcMain.handle('int:github:pulls', async (e, fresh) => {
+  if (!homeOf(e)) return null;
+  if (!fresh && myPullsCache && Date.now() - myPullsCache.at < 60000) return { ok: true, ...myPullsCache.data };
+  const token = await prToken();
+  if (!token) return { ok: false, notConnected: true };
+  try {
+    const data = await github.myPulls(token);
+    myPullsCache = { at: Date.now(), data };
+    return { ok: true, ...data };
+  } catch (err) {
+    gitTokenCache = null;
+    return { ok: false, error: err.message };
+  }
+});
+
 // ------------------------------------------------------------------ clone
 
 ipcMain.handle('clone:defaults', e => (homeOf(e) ? { parent: state.lastCloneParent || defaultOpenDir() } : null));

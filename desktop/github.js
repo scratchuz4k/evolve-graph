@@ -14,16 +14,34 @@ const { spawn } = require('node:child_process');
 const API = 'https://api.github.com';
 const SCOPES = 'repo'; // list and clone private repositories
 
-async function call(token, pathname, fetchImpl = fetch) {
-  const r = await fetchImpl(API + pathname, {
-    headers: {
-      Authorization: `Bearer ${token}`, Accept: 'application/vnd.github+json',
-      'X-GitHub-Api-Version': '2022-11-28', 'User-Agent': 'git-graph',
-    },
-  });
+async function call(token, pathname, fetchImpl = fetch, { method = 'GET', body } = {}) {
+  let r;
+  try {
+    r = await fetchImpl(API + pathname, {
+      method,
+      headers: {
+        Authorization: `Bearer ${token}`, Accept: 'application/vnd.github+json',
+        'X-GitHub-Api-Version': '2022-11-28', 'User-Agent': 'git-graph',
+        ...(body ? { 'Content-Type': 'application/json' } : {}),
+      },
+      body: body ? JSON.stringify(body) : undefined,
+    });
+  } catch (e) {
+    throw new Error(`Can't reach GitHub (${e.cause && e.cause.code || e.message}).`);
+  }
   if (r.status === 401) throw new Error('GitHub rejected the login (expired or revoked). Connect again.');
   if (r.status === 403 && r.headers.get('x-ratelimit-remaining') === '0') throw new Error('GitHub rate limit reached. Try again in a few minutes.');
-  if (!r.ok) throw new Error(`GitHub answered ${r.status} ${r.statusText}.`);
+  if (!r.ok) {
+    // validation errors (422) say what is wrong: "A pull request already exists for acme:feat."
+    let msg = '';
+    try {
+      const j = await r.json();
+      msg = (j.errors || []).map(x => (typeof x === 'string' ? x : x.message)).filter(Boolean).join(' ') || j.message || '';
+    } catch { /* not JSON */ }
+    const err = new Error(`GitHub answered ${r.status} ${r.statusText}${msg ? ': ' + msg : ''}.`);
+    err.status = r.status;
+    throw err;
+  }
   return r.json();
 }
 
@@ -128,4 +146,174 @@ function gitCredentialToken(run = spawn) {
   });
 }
 
-module.exports = { whoami, listRepos, deviceStart, devicePoll, gitCredentialToken, DEVICE_ERRORS };
+// ------------------------------------------------------------------ pull requests
+
+/** {owner, name, slug: "owner/name"} of a GitHub remote URL (https, ssh, scp-style), else null. */
+function parseRemote(url) {
+  const m = /^(?:https?:\/\/(?:[^@/]+@)?|ssh:\/\/(?:[^@/]+@)?|[^@/:]+@)?github\.com(?::\d+)?[/:]([\w.-]+)\/([\w.-]+?)(?:\.git)?\/?$/i.exec(String(url || '').trim());
+  return m ? { owner: m[1], name: m[2], slug: `${m[1]}/${m[2]}` } : null;
+}
+/** {remote name: "owner/name"} for the remotes that point at GitHub ([{name, url}] from git). */
+function githubRemotes(list) {
+  const out = {};
+  for (const r of list || []) { const p = parseRemote(r.url); if (p) out[r.name] = p.slug; }
+  return out;
+}
+const SLUG_RE = /^(?!\.+\/)[\w.-]+\/(?!\.+$)[\w.-]+$/; // owner/name, never "../x" or "x/.."
+const checkSlug = slug => { if (!SLUG_RE.test(String(slug))) throw new Error(`"${slug}" is not a GitHub repository.`); return slug; };
+
+/** A pull request as the pages use it. state: open | draft | merged | closed. */
+function mapPull(p) {
+  const state = p.merged_at ? 'merged' : p.state === 'open' ? (p.draft ? 'draft' : 'open') : 'closed';
+  return {
+    number: p.number, title: p.title || '', state, url: p.html_url,
+    author: p.user ? p.user.login : '',
+    head: { slug: p.head && p.head.repo ? p.head.repo.full_name : null, ref: p.head ? p.head.ref : '', sha: p.head ? p.head.sha : '' },
+    base: { slug: p.base && p.base.repo ? p.base.repo.full_name : null, ref: p.base ? p.base.ref : '' },
+    updated: p.updated_at ? Date.parse(p.updated_at) : 0,
+  };
+}
+
+/**
+ * A repository's pull requests: every open one (up to 100) plus the 100 most recently updated
+ * of any state, so merged and closed branches find theirs too.
+ */
+async function repoPulls(token, slug, fetchImpl) {
+  checkSlug(slug);
+  const [open, recent] = await Promise.all([
+    call(token, `/repos/${slug}/pulls?state=open&per_page=100`, fetchImpl),
+    call(token, `/repos/${slug}/pulls?state=all&sort=updated&direction=desc&per_page=100`, fetchImpl),
+  ]);
+  const seen = new Map();
+  for (const p of [...open, ...recent]) if (!seen.has(p.number)) seen.set(p.number, mapPull(p));
+  return [...seen.values()];
+}
+
+const RANK = { open: 0, draft: 0, merged: 1, closed: 2 };
+const headKey = (slug, ref) => `${String(slug).toLowerCase()}:${ref}`;
+/** "owner/name:branch" → the branch's pull request: open (or draft) first, then the newest. */
+function pullIndex(pulls) {
+  const idx = new Map();
+  for (const p of pulls) {
+    if (!p.head.slug) continue; // its fork was deleted
+    const k = headKey(p.head.slug, p.head.ref), cur = idx.get(k);
+    if (!cur || RANK[p.state] < RANK[cur.state] || (RANK[p.state] === RANK[cur.state] && p.updated > cur.updated)) idx.set(k, p);
+  }
+  return idx;
+}
+
+/**
+ * Where a ref lives on GitHub, {slug, branch}, or null. `ref` is a sidebar ref
+ * ({type: branch | remote, name, short, remote, upstream}); `remotes` is githubRemotes().
+ * A local branch counts as its upstream; one without an upstream as `fallback`/<name>.
+ */
+function refHead(ref, remotes, fallback = 'origin') {
+  if (!ref) return null;
+  if (ref.type === 'remote') return remotes[ref.remote] ? { slug: remotes[ref.remote], branch: ref.short } : null;
+  if (ref.type !== 'branch') return null;
+  if (ref.upstream && !ref.gone) {
+    const rem = Object.keys(remotes).sort((a, b) => b.length - a.length).find(r => ref.upstream.startsWith(r + '/'));
+    return rem ? { slug: remotes[rem], branch: ref.upstream.slice(rem.length + 1) } : null;
+  }
+  return remotes[fallback] ? { slug: remotes[fallback], branch: ref.name } : null;
+}
+
+/**
+ * {"branch:feat" | "remote:origin/feat": pull request} for the refs that have one. A merged or
+ * closed pull request only counts while the branch is still where it was (`ref.target` = its
+ * head commit): a long-lived branch like dev that moved on isn't "merged".
+ */
+function branchPulls(refs, remotes, pulls, fallback) {
+  const idx = pullIndex(pulls), out = {};
+  for (const r of refs || []) {
+    const h = refHead(r, remotes, fallback), p = h && idx.get(headKey(h.slug, h.branch));
+    if (p && (p.state === 'open' || p.state === 'draft' || !r.target || r.target === p.head.sha)) out[`${r.type}:${r.name}`] = p;
+  }
+  return out;
+}
+
+/** What Create pull request needs about a repository: its default branch and, for a fork, its parent. */
+async function repoInfo(token, slug, fetchImpl) {
+  const r = await call(token, `/repos/${checkSlug(slug)}`, fetchImpl);
+  const brief = x => ({ slug: x.full_name, defaultBranch: x.default_branch });
+  return { ...brief(r), fork: !!r.fork, parent: r.parent ? brief(r.parent) : null };
+}
+
+/** Branch names of a repository (up to 300). */
+async function repoBranches(token, slug, fetchImpl) {
+  checkSlug(slug);
+  const out = [];
+  for (let page = 1; page <= 3; page++) {
+    const batch = await call(token, `/repos/${slug}/branches?per_page=100&page=${page}`, fetchImpl);
+    out.push(...batch.map(b => b.name));
+    if (batch.length < 100) break;
+  }
+  return out;
+}
+
+/**
+ * Open a pull request in `slug` (the base repository) from `head` = {slug, branch}: the head
+ * repository is the same one, or a fork of it (then GitHub wants "owner:branch").
+ */
+async function createPull(token, { slug, head, base, title, body = '', draft = false }, fetchImpl) {
+  checkSlug(slug);
+  if (!head || !head.branch) throw new Error('Push the branch first.');
+  if (!base) throw new Error('Choose the branch to merge into.');
+  if (!String(title || '').trim()) throw new Error('Enter a title.');
+  const same = !head.slug || head.slug.toLowerCase() === slug.toLowerCase();
+  const p = await call(token, `/repos/${slug}/pulls`, fetchImpl, {
+    method: 'POST',
+    body: { title: String(title).trim(), body: String(body || ''), head: same ? head.branch : `${head.slug.split('/')[0]}:${head.branch}`, base, draft: !!draft },
+  });
+  return mapPull(p);
+}
+
+/** Pull requests from a search (`is:pr is:open author:@me`), most recently updated first. */
+async function searchPulls(token, query, fetchImpl) {
+  const r = await call(token, `/search/issues?q=${encodeURIComponent(query)}&sort=updated&order=desc&per_page=50`, fetchImpl);
+  return (r.items || []).map(i => ({
+    number: i.number, title: i.title || '', url: i.html_url,
+    repo: String(i.repository_url || '').replace(/^.*\/repos\//, ''),
+    state: i.draft ? 'draft' : i.state === 'open' ? 'open' : (i.pull_request && i.pull_request.merged_at ? 'merged' : 'closed'),
+    author: i.user ? i.user.login : '', comments: i.comments || 0,
+    updated: i.updated_at ? Date.parse(i.updated_at) : 0,
+  }));
+}
+/** Home's GitHub view: your open pull requests, and the ones waiting for your review. */
+async function myPulls(token, fetchImpl) {
+  const [mine, review] = await Promise.all([
+    searchPulls(token, 'is:pr is:open archived:false author:@me', fetchImpl),
+    searchPulls(token, 'is:pr is:open archived:false review-requested:@me', fetchImpl),
+  ]);
+  return { mine, review };
+}
+
+// ------------------------------------------------------------------ text for a new pull request
+
+/** Jira issue keys a branch name carries, most likely first ("feature/CPQ-571-Fix" → ["CPQ-571"]). */
+function issueKeysIn(branch) {
+  const s = String(branch || ''), out = [];
+  const add = k => { if (!out.includes(k)) out.push(k); };
+  for (const m of s.matchAll(/(?:^|[/_.-])([A-Z][A-Z0-9_]*-\d+)(?=$|[/_.-])/g)) add(m[1]);
+  for (const m of s.matchAll(/(?:^|[/_.-])([a-z][a-z0-9_]*-\d+)(?=$|[/_.-])/gi)) add(m[1].toUpperCase());
+  return out.slice(0, 3);
+}
+/**
+ * Title and body: from the Jira issue when there is one, else from the branch name
+ * ("CPQ-7-fix-the-price" → "CPQ-7: Fix the price").
+ */
+function pullText(branch, issue) {
+  if (issue) return { title: `${issue.key}: ${issue.summary}`.trim(), body: `Jira: [${issue.key}](${issue.url})` };
+  let last = String(branch || '').split('/').pop();
+  const key = issueKeysIn(last)[0];
+  if (key) last = last.replace(new RegExp(`(^|[_.-])${key}(?=$|[_.-])`, 'i'), '$1');
+  last = last.replace(/[-_]+/g, ' ').trim();
+  const words = last ? last[0].toUpperCase() + last.slice(1) : '';
+  return { title: key ? `${key}: ${words}`.replace(/: $/, '') : words, body: '' };
+}
+
+module.exports = {
+  whoami, listRepos, deviceStart, devicePoll, gitCredentialToken, DEVICE_ERRORS,
+  parseRemote, githubRemotes, mapPull, repoPulls, pullIndex, refHead, branchPulls,
+  repoInfo, repoBranches, createPull, searchPulls, myPulls, issueKeysIn, pullText,
+};
