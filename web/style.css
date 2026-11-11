@@ -89,8 +89,6 @@ input[type=checkbox] { width: auto; margin: 0; accent-color: var(--acc) }
 .menu.ctx button { white-space: nowrap; overflow: hidden; text-overflow: ellipsis }
 .homebtn { padding: 4px 7px; display: inline-flex; align-items: center; margin-left: -4px }
 .homebtn .ic { width: 16px; height: 16px }
-.homebtn:not([hidden]) + .homebtn { margin-left: -8px } /* Home and Refresh sit together */
-
 /* merge / rebase in progress */
 .opbar { margin: 10px 16px 4px; padding: 10px 12px; display: flex; flex-direction: column; gap: 4px; border: 1px solid color-mix(in srgb, #e2b340 55%, transparent); border-radius: 6px; background: color-mix(in srgb, #e2b340 9%, transparent) }
 .optitle { font-weight: 600; word-break: break-word }

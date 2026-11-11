@@ -1290,7 +1290,6 @@ $('#side').addEventListener('toggle', e => {
 $('#side').addEventListener('input', e => { if (e.target.id === 'sbq') { S.sbq = e.target.value; renderSidebar(); } });
 let qt = 0;
 $('#q').addEventListener('input', () => { clearTimeout(qt); qt = setTimeout(() => doSearch(), 150); });
-$('#refresh').addEventListener('click', () => load());
 $('#dclose').addEventListener('click', closeDiff);
 // drag an edge to resize: set(x) while dragging, done() once released
 function grip(el, cls, set, done) {
