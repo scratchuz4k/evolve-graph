@@ -125,8 +125,14 @@ function createWindow(repo) {
     webPreferences: { preload: path.join(__dirname, 'preload.js'), contextIsolation: true, sandbox: true, nodeIntegration: false },
   });
   if (state.maximized) win.maximize();
-  const entry = { win, child: null, repo: null, url: null, token: 0 };
+  const entry = { win, child: null, repo: null, url: null, token: 0, consoleErrors: [] };
   wins.set(win.id, entry);
+  if (SMOKE) {
+    win.webContents.on('console-message', (e, level, message) => {
+      const lvl = e && e.level !== undefined ? e.level : level, msg = e && e.message !== undefined ? e.message : message;
+      if (lvl === 'error' || lvl === 3) entry.consoleErrors.push(msg);
+    });
+  }
   lockDown(entry);
   win.once('ready-to-show', () => win.show());
   win.on('close', () => {
@@ -157,7 +163,17 @@ async function openRepo(entry, repo) {
     addRecent(repo);
     buildMenu();
     await entry.win.loadURL(url);
-    if (SMOKE) { console.log('SMOKE OK ' + url); app.quit(); }
+    if (SMOKE) {
+      // let the page run its first load, then report what it rendered and any script errors
+      await new Promise(r => setTimeout(r, 2500));
+      const probe = await entry.win.webContents.executeJavaScript(
+        `({ rows: document.querySelectorAll('#rows .row').length, side: document.querySelectorAll('#side .sb-item').length,
+            detail: (document.querySelector('#detail') || {}).innerText?.slice(0, 60) || '' })`);
+      const errs = entry.consoleErrors || [];
+      console.log(`SMOKE ${errs.length ? 'FAIL' : 'OK'} ${url} rows=${probe.rows} sidebar=${probe.side} detail=${JSON.stringify(probe.detail)}`);
+      errs.forEach(m => console.log('SMOKE ERROR ' + m));
+      app.exit(errs.length ? 1 : 0);
+    }
   } catch (e) {
     if (tok !== entry.token || entry.win.isDestroyed()) return;
     entry.repo = null;

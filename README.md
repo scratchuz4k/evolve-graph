@@ -12,6 +12,19 @@ pull, push.
 
 - **Header:** Fetch (all remotes, prune), Pull, Push. Badges show how far the current branch is
   behind (↓) or ahead (↑) of its upstream.
+- **Auto-fetch** (▾ next to Fetch): off / every 1, 5 (default), 15 or 30 minutes. It runs when
+  the last fetch (FETCH_HEAD's time) is older than that, only while the window is visible, and
+  pauses after an error until a manual Fetch works. Keeps ↓ badges and the merge check current.
+- **Stash:** in the `// WIP` panel, **Stash** saves all changes (untracked files too) with an
+  optional message. Stashes are listed in the sidebar: click to see the changes, double-click to
+  apply, right-click for Apply / Pop / Drop. A stash that applies with conflicts uses the same
+  conflict tools and is kept until you drop it.
+- **New branch:** header branch menu → **New branch…**, right-click a branch → **New branch from
+  X…**, or right-click a commit in the graph → **Create branch here…**. Optionally checks it out.
+- **Discard:** `↺` on a file in the `// WIP` panel, or **Discard all…**: back to the last commit,
+  staged and unstaged; new untracked files are deleted. Asks first (and suggests Stash). Not
+  available for conflicted files or during a merge (use the conflict tools / Abort).
+- **Right-click a commit** in the graph: Create branch here, Copy hash, Copy message.
 - **Pull mode** (▾ next to Pull): fast-forward only (default), merge, or rebase. Remembered.
 - **Push** on a branch without an upstream asks first, then pushes with `-u` to the branch's
   push remote, `remote.pushDefault`, or `origin`.
@@ -87,7 +100,8 @@ npm run shortcut     # adds "git-graph" to the Start menu (remove: scripts\insta
   on `web/` changes. Changes to `desktop/main.js` need an app restart.
 - State (recent repos, window size) is in `%APPDATA%\git-graph\state.json`.
 - Smoke test: `$env:GG_SMOKE='\\wsl.localhost\Ubuntu\home\you\repo'; npx electron .` opens
-  the repo, prints `SMOKE OK <url>` and quits.
+  the repo, lets the page load, prints `SMOKE OK <url> rows=… sidebar=…` (or `SMOKE FAIL` plus
+  every console error) and quits with exit code 0 / 1.
 
 If `node_modules\electron\dist\electron.exe` is missing after `npm install`, run
 `node node_modules/electron/install.js` (the postinstall script does this).
@@ -163,6 +177,12 @@ tests/             test_server.py (unittest), layout.test.js (node:test)
 | `GET /api/conflict?path=` | conflicted file for the editor: `text` (with markers), `stages`, `sides` names, `binary` / `tooBig` / `missing` |
 | `POST /api/resolve` | `{path, side: ours\|theirs}` → `git checkout --ours/--theirs` + `git add` (or `git rm` if that side deleted it) |
 | `POST /api/resolve-content` | `{path, content}` → writes the merged text and stages it (refused if markers remain) |
+| `GET /api/stashes` | `[{ref, index, h, t, msg}]` |
+| `POST /api/stash` | `{message?}` → `git stash push --include-untracked` |
+| `POST /api/stash-apply` | `{index, h, pop?}` (h must still match `stash@{index}`); conflicts → `{conflicts}` |
+| `POST /api/stash-drop` | `{index, h}` |
+| `POST /api/branch` | `{name, from?: hash, checkout?}` |
+| `POST /api/discard` | `{paths}` or `{all}`: restore to HEAD, delete untracked / newly added |
 | `POST /api/abort` | aborts the merge / rebase / cherry-pick in progress |
 | `POST /api/continue` | `git rebase --continue` (returns `{conflicts}` if the next commit conflicts too) |
 | `POST /api/ff` | `{branch}` → `git fetch <remote> <merge>:refs/heads/<branch>` (fast-forward only, not the checked-out branch) |
@@ -195,4 +215,5 @@ POSTs need the header `X-Git-Graph: 1`, return `{ok, output}`, or `{error}` with
 - File tree view in the detail panel
 - Side-by-side diff
 - Compare two commits
-- More actions: create branch, delete remote branch, stash, discard changes, stage hunks
+- More actions: delete remote branch, checkout / cherry-pick / revert a commit, stage hunks
+- Open a file or the repo in VS Code / a terminal; file history and blame

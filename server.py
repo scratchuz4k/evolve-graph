@@ -29,7 +29,7 @@ CTYPES = {'.html': 'text/html', '.css': 'text/css', '.js': 'text/javascript',
 TEXT_TYPES = ('text/', 'application/json', 'application/manifest+json', 'image/svg+xml')
 US, RS = '\x1f', '\x1e'
 MAX_DIFF = 4 * 1024 * 1024
-API_VERSION = 7  # bump when the API changes; web/app.js checks it (API in app.js must match)
+API_VERSION = 8  # bump when the API changes; web/app.js checks it (API in app.js must match)
 READ_ONLY = False
 WRITE_LOCK = threading.Lock()  # one repository-changing git command at a time
 GCM_PATHS = [  # Git Credential Manager from Git for Windows, reachable from WSL
@@ -166,9 +166,13 @@ def windows_gcm():
     return next((p for p in GCM_PATHS if os.path.isfile(p)), None)
 
 
-def git_write(*args, stdin=None, timeout=120, network=False):
-    """Run a git command that changes the repo. Never prompts: fails with git's message instead."""
-    env = dict(os.environ, GIT_TERMINAL_PROMPT='0', GIT_LITERAL_PATHSPECS='1', GIT_EDITOR='true')
+def git_write(*args, stdin=None, timeout=120, network=False, literal=True):
+    """Run a git command that changes the repo. Never prompts: fails with git's message instead.
+    literal=False for commands with internal pathspecs that break under GIT_LITERAL_PATHSPECS
+    (git stash -u leaves untracked files behind with it)."""
+    env = dict(os.environ, GIT_TERMINAL_PROMPT='0', GIT_EDITOR='true')
+    if literal:
+        env['GIT_LITERAL_PATHSPECS'] = '1'
     pre = ['-c', 'core.quotepath=off']
     if network:
         gcm = windows_gcm()
@@ -207,6 +211,14 @@ def repo_op():
     return None
 
 
+def last_fetch():
+    """Unix time of the last fetch/pull (FETCH_HEAD's mtime), or None if never."""
+    try:
+        return int(os.path.getmtime(git_path('FETCH_HEAD')))
+    except OSError:
+        return None
+
+
 def read_git_file(name):
     try:
         with open(git_path(name), encoding='utf-8', errors='replace') as f:
@@ -235,7 +247,8 @@ def api_state(q):
     fp = hashlib.sha1('|'.join([str(h), br or '', refs, st]).encode()).hexdigest()
     return {'repo': os.path.basename(REPO), 'path': REPO, 'head': h, 'branch': br,
             'dirty': len(status_files(st)), 'fp': fp, 'dev': web_fingerprint() if DEV else None,
-            'readOnly': READ_ONLY, 'api': API_VERSION, 'op': repo_op()}
+            'readOnly': READ_ONLY, 'api': API_VERSION, 'op': repo_op(), 'lastFetch': last_fetch(),
+            'stashes': len(git('stash', 'list', '--format=%H', check=False).split())}
 
 
 def api_log(q):
@@ -348,7 +361,7 @@ def wip_detail():
     return {'wip': True, 'head': h, 'branch': current_branch(), 'readOnly': READ_ONLY,
             'staged': staged, 'unstaged': unstaged, 'lastMessage': last,
             'op': op, 'opTitle': op_title, 'opMessage': op_msg, 'conflicts': sorted(conflicted),
-            'sides': conflict_sides() if op else None}
+            'sides': conflict_sides() if op or conflicted else None}
 
 
 def api_diff(q):
@@ -380,7 +393,8 @@ def api_diff(q):
 ROUTES = {'/api/state': api_state, '/api/log': api_log, '/api/refs': api_refs,
           '/api/commit': api_commit, '/api/diff': api_diff,
           '/api/merge-check': lambda q: api_merge_check(q),  # defined further down
-          '/api/conflict': lambda q: api_conflict(q)}
+          '/api/conflict': lambda q: api_conflict(q),
+          '/api/stashes': lambda q: api_stashes(q)}
 
 
 # ---------------------------------------------------------------- write API (POST)
@@ -690,6 +704,8 @@ def conflict_sides():
         return {'ours': {'name': f'upstream ({onto})' if onto else 'upstream', 'short': 'upstream'},
                 'theirs': {'name': 'your commit', 'short': 'yours'}}
     cur = current_branch() or 'HEAD'
+    if op is None:  # conflicts without a merge: a stash that didn't apply cleanly
+        return {'ours': {'name': cur, 'short': 'yours'}, 'theirs': {'name': 'stash', 'short': 'stash'}}
     if op == 'cherry-pick':
         theirs = 'commit ' + read_git_file('CHERRY_PICK_HEAD').strip()[:7]
     else:
@@ -744,6 +760,113 @@ def post_resolve_content(b):
     return git_write('add', '--', path)
 
 
+# ---------------------------------------------------------------- stash
+
+def api_stashes(q):
+    out = git('stash', 'list', '--format=%gd' + US + '%H' + US + '%ct' + US + '%gs', check=False)
+    res = []
+    for line in out.splitlines():
+        f = line.split(US)
+        if len(f) == 4:
+            res.append({'ref': f[0], 'index': len(res), 'h': f[1], 't': int(f[2] or 0), 'msg': f[3]})
+    return res
+
+
+def stash_ref(b):
+    """stash@{n}, after checking it still points at the stash the UI showed (indexes shift)."""
+    i, h = b.get('index'), b.get('h')
+    if not isinstance(i, int) or i < 0 or not isinstance(h, str) or not HASH_RE.match(h):
+        raise ValueError('index and h of a stash are required')
+    ref = f'stash@{{{i}}}'
+    if ref_hash(ref) != h:
+        raise GitError('The stash list changed. Refresh and try again.')
+    return ref
+
+
+def post_stash(b):
+    """Stash all changes, untracked files included, so the working tree is clean afterwards."""
+    if repo_op():
+        raise GitError(f'A {repo_op()} is in progress. Finish or abort it first.')
+    if conflicted_paths():
+        raise GitError('Resolve the conflicted files first.')
+    msg = b.get('message')
+    args = ['stash', 'push', '--include-untracked']
+    if isinstance(msg, str) and msg.strip():
+        args += ['-m', msg.strip()]
+    out = git_write(*args, literal=False)
+    if 'No local changes to save' in out:
+        raise GitError('There are no changes to stash.')
+    return out
+
+
+def post_stash_apply(b):
+    """Apply ({pop: true}: apply and drop) a stash. Conflicts leave the files to resolve and the
+    stash is kept (git never drops a stash that didn't apply cleanly)."""
+    ref = stash_ref(b)
+    if repo_op():
+        raise GitError(f'A {repo_op()} is in progress. Finish or abort it first.')
+    try:
+        # without --index: staged changes come back unstaged, but it rarely refuses to apply
+        return git_write('stash', 'pop' if b.get('pop') else 'apply', ref, literal=False)
+    except GitError as e:
+        if 'conflict' in str(e).lower() and conflicted_paths():
+            return {'conflicts': conflicted_paths(), 'output': str(e)}
+        if 'could not restore untracked' in str(e) or 'already exists' in str(e):
+            raise GitError(str(e) + '\n\nSome files from the stash already exist in the working tree. '
+                           'Move or delete them (or commit first), then apply again.')
+        raise
+
+
+def post_stash_drop(b):
+    return git_write('stash', 'drop', stash_ref(b), literal=False)
+
+
+# ---------------------------------------------------------------- create branch, discard
+
+def post_branch(b):
+    """Create a branch at {from} (a commit hash; default HEAD); {checkout} switches to it."""
+    name, start = b.get('name'), b.get('from') or 'HEAD'
+    if not isinstance(name, str) or not name.strip():
+        raise ValueError('branch name is empty')
+    name = name.strip()
+    if name.startswith('-') or git('check-ref-format', '--branch', name, check=False).strip() != name:
+        raise ValueError(f'"{name}" is not a valid branch name (no spaces, "..", "~", "^", ":", "?", "*" or "[")')
+    if ref_hash(f'refs/heads/{name}'):
+        raise GitError(f'A branch named "{name}" already exists.')
+    if start != 'HEAD' and not (isinstance(start, str) and HASH_RE.match(start) and ref_hash(start + '^{commit}')):
+        raise ValueError('from must be a commit hash')
+    if b.get('checkout'):
+        return git_write('switch', '-c', name, start)
+    return git_write('branch', name, start)
+
+
+def post_discard(b):
+    """Throw away uncommitted changes of {paths} (or {all}): back to HEAD, staged and unstaged.
+    Untracked files are deleted, newly added files removed. Conflicted files are refused (use the
+    conflict tools or Abort). Only paths `git status` reports are touched."""
+    if repo_op():
+        raise GitError(f'A {repo_op()} is in progress. Use Abort instead of discarding.')
+    status = {s['path']: s for s in status_files()}
+    paths = list(status) if b.get('all') else body_paths(b)
+    bad = next((p for p in paths if p not in status), None)
+    if bad:
+        raise ValueError(f'not a changed file: {bad}')
+    conflicts = set(conflicted_paths())
+    if conflicts & set(paths):
+        raise GitError('Conflicted files can\'t be discarded here: resolve them or keep one side.')
+    untracked = [p for p in paths if status[p]['x'] == '?']
+    added = [p for p in paths if status[p]['x'] == 'A']
+    tracked = [p for p in paths if p not in untracked and p not in added]
+    renamed_from = [status[p]['orig'] for p in tracked if status[p]['orig']]
+    if untracked:
+        git_write('clean', '-f', '-q', '--', *untracked)
+    if added:
+        git_write('rm', '-f', '-q', '--', *added)
+    if tracked:
+        git_write('restore', '--source=HEAD', '--staged', '--worktree', '--', *tracked, *renamed_from)
+    return f'Discarded changes in {len(paths)} file{"s" if len(paths) != 1 else ""}'
+
+
 def post_abort(b):
     """Abort the merge or rebase in progress (back to how things were before it started)."""
     op = repo_op()
@@ -775,7 +898,9 @@ POSTS = {'/api/stage': post_stage, '/api/unstage': post_unstage, '/api/commit': 
          '/api/checkout': post_checkout, '/api/ff': post_ff, '/api/merge': post_merge,
          '/api/abort': post_abort, '/api/continue': post_continue,
          '/api/delete-branch': post_delete_branch, '/api/resolve': post_resolve,
-         '/api/resolve-content': post_resolve_content}
+         '/api/resolve-content': post_resolve_content, '/api/stash': post_stash,
+         '/api/stash-apply': post_stash_apply, '/api/stash-drop': post_stash_drop,
+         '/api/branch': post_branch, '/api/discard': post_discard}
 
 
 # ---------------------------------------------------------------- HTTP

@@ -189,6 +189,18 @@ input[type=checkbox] { width: auto; margin: 0; accent-color: var(--acc) }
 .chk { display: flex; align-items: center; gap: 7px; color: var(--mut); font-size: 12px; cursor: pointer; user-select: none }
 .hint { font-size: 11px; text-align: center; margin-top: -2px }
 
+/* working tree tools, stash list */
+.whead { display: flex; align-items: flex-start; gap: 10px }
+.whead > div:first-child { flex: 1; min-width: 0 }
+.wtools { display: flex; gap: 6px; flex: none; margin-top: 2px }
+.wtools .btn.sm { padding: 2px 9px; font-size: 12px }
+.btn.dangerous:hover:not(:disabled) { border-color: var(--del); color: var(--del) }
+.sb-item.stash { padding-left: 22px }
+.sb-item.stash.on { background: var(--sel) }
+.sb-item.stash .nm { font-style: italic }
+#minput { margin-top: 2px }
+#mcheckw { color: var(--fg) }
+
 /* conflict resolution */
 .fa.wide { width: auto; padding: 0 6px; font-size: 11px; font-weight: 600 }
 #cedit { position: absolute; inset: 0; z-index: 6; background: var(--bg); display: flex; flex-direction: column }

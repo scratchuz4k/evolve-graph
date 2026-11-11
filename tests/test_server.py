@@ -476,6 +476,101 @@ class WriteTest(unittest.TestCase):
         with self.assertRaises(ValueError):
             server.worktree_file('../outside')
 
+    def test_stash_push_list_pop(self):
+        write(self.repo, 'a.txt', 'edited\n')
+        write(self.repo, 'new.txt', 'untracked\n')
+        server.post_stash({'message': 'half done'})
+        self.assertEqual(server.status_files(), [])  # clean, untracked included
+        s = server.api_stashes({})
+        self.assertEqual(len(s), 1)
+        self.assertEqual((s[0]['ref'], s[0]['index']), ('stash@{0}', 0))
+        self.assertIn('half done', s[0]['msg'])
+        self.assertEqual(server.api_state({})['stashes'], 1)
+        server.post_stash_apply({'index': 0, 'h': s[0]['h'], 'pop': True})
+        self.assertEqual(server.api_stashes({}), [])
+        with open(os.path.join(self.repo, 'a.txt')) as f:
+            self.assertEqual(f.read(), 'edited\n')
+        self.assertTrue(os.path.exists(os.path.join(self.repo, 'new.txt')))
+
+    def test_stash_apply_keeps_and_drop(self):
+        write(self.repo, 'a.txt', 'edited\n')
+        server.post_stash({})
+        h = server.api_stashes({})[0]['h']
+        server.post_stash_apply({'index': 0, 'h': h})
+        self.assertEqual(len(server.api_stashes({})), 1)  # apply keeps it
+        with self.assertRaises(server.GitError):  # stale index/hash pair refused
+            server.post_stash_drop({'index': 0, 'h': '0' * 40})
+        server.post_stash_drop({'index': 0, 'h': h})
+        self.assertEqual(server.api_stashes({}), [])
+        with self.assertRaises(server.GitError):
+            server.post_stash({})  # a.txt is still edited... stash it, then nothing left
+            server.post_stash({})
+
+    def test_stash_nothing_and_conflicting_apply(self):
+        with self.assertRaises(server.GitError):
+            server.post_stash({})
+        write(self.repo, 'a.txt', 'stashed version\n')
+        server.post_stash({})
+        h = server.api_stashes({})[0]['h']
+        self.commit_file(self.repo, 'a.txt', 'committed version\n', 'change a')
+        r = server.post_stash_apply({'index': 0, 'h': h, 'pop': True})
+        self.assertEqual(r['conflicts'], ['a.txt'])
+        self.assertEqual(len(server.api_stashes({})), 1)  # not dropped on conflict
+        d = server.api_commit({'h': 'WIP'})
+        self.assertIsNone(d['op'])
+        self.assertEqual(d['sides']['theirs'], {'name': 'stash', 'short': 'stash'})
+        server.post_resolve({'path': 'a.txt', 'side': 'theirs'})
+        with open(os.path.join(self.repo, 'a.txt')) as f:
+            self.assertEqual(f.read(), 'stashed version\n')
+
+    def test_create_branch(self):
+        root = server.head()
+        self.commit_file(self.repo, 'b.txt', 'b\n', 'second')
+        server.post_branch({'name': 'from-root', 'from': root})
+        self.assertEqual(server.ref_hash('refs/heads/from-root'), root)
+        self.assertEqual(server.current_branch(), 'main')
+        server.post_branch({'name': ' topic ', 'checkout': True})  # trimmed, from HEAD
+        self.assertEqual(server.current_branch(), 'topic')
+        with self.assertRaises(server.GitError):
+            server.post_branch({'name': 'topic'})  # exists
+        for bad in ('has space', 'a..b', '-x', '', 'x~1', 'x:y'):
+            with self.assertRaises(ValueError, msg=bad):
+                server.post_branch({'name': bad})
+        with self.assertRaises(ValueError):
+            server.post_branch({'name': 'ok', 'from': 'main; rm -rf /'})
+
+    def test_discard_files(self):
+        write(self.repo, 'a.txt', 'edited\n')
+        write(self.repo, 'u.txt', 'untracked\n')
+        write(self.repo, 'n.txt', 'new and staged\n')
+        sh(self.repo, 'add', 'n.txt')
+        write(self.repo, 'keep.txt', 'not discarded\n')
+        server.post_discard({'paths': ['a.txt', 'u.txt', 'n.txt']})
+        with open(os.path.join(self.repo, 'a.txt')) as f:
+            self.assertEqual(f.read(), 'one\n')
+        self.assertFalse(os.path.exists(os.path.join(self.repo, 'u.txt')))
+        self.assertFalse(os.path.exists(os.path.join(self.repo, 'n.txt')))
+        self.assertEqual([s['path'] for s in server.status_files()], ['keep.txt'])
+        with self.assertRaises(ValueError):
+            server.post_discard({'paths': ['a.txt']})  # no longer changed
+        server.post_discard({'all': True})
+        self.assertEqual(server.status_files(), [])
+
+    def test_discard_staged_rename_and_refusals(self):
+        sh(self.repo, 'mv', 'a.txt', 'moved.txt')
+        server.post_discard({'paths': ['moved.txt']})
+        self.assertTrue(os.path.exists(os.path.join(self.repo, 'a.txt')))
+        self.assertFalse(os.path.exists(os.path.join(self.repo, 'moved.txt')))
+        self.assertEqual(server.status_files(), [])
+        self.make_conflict()
+        with self.assertRaises(server.GitError):  # during a merge: use Abort
+            server.post_discard({'all': True})
+
+    def test_last_fetch(self):
+        self.assertIsNone(server.last_fetch())
+        server.post_fetch({})
+        self.assertIsInstance(server.api_state({})['lastFetch'], int)
+
     def test_merge_abort(self):
         before = server.ref_hash('refs/heads/main')
         self.make_conflict()

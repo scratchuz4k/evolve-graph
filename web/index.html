@@ -17,7 +17,16 @@
     <b id="repo"></b><button id="branch" class="pill pillbtn" title="Switch branch"></button>
   </div>
   <div class="actions" id="actions" hidden>
-    <button class="btn act" id="fetch" title="Fetch all remotes"><svg class="ic" viewBox="0 0 16 16"><path d="M13 8a5 5 0 1 1-1.5-3.6M13 2.5V5h-2.5" fill="none" stroke="currentColor" stroke-width="1.6"/></svg><span>Fetch</span></button>
+    <div class="split">
+      <button class="btn act" id="fetch" title="Fetch all remotes"><svg class="ic" viewBox="0 0 16 16"><path d="M13 8a5 5 0 1 1-1.5-3.6M13 2.5V5h-2.5" fill="none" stroke="currentColor" stroke-width="1.6"/></svg><span>Fetch</span></button><button class="btn act caret" id="fetchMode" title="Auto-fetch">▾</button>
+      <div class="menu" id="fetchMenu" hidden>
+        <button data-every="0">Auto-fetch off</button>
+        <button data-every="1">Auto-fetch every minute</button>
+        <button data-every="5">Auto-fetch every 5 minutes</button>
+        <button data-every="15">Auto-fetch every 15 minutes</button>
+        <button data-every="30">Auto-fetch every 30 minutes</button>
+      </div>
+    </div>
     <div class="split">
       <button class="btn act" id="pull"><svg class="ic" viewBox="0 0 16 16"><path d="M8 2v10M3.5 8 8 12.5 12.5 8" fill="none" stroke="currentColor" stroke-width="1.6"/></svg><span>Pull</span><b class="badge" id="pullN"></b></button><button class="btn act caret" id="pullMode" title="Pull mode">▾</button>
       <div class="menu" id="pullMenu" hidden>
@@ -70,6 +79,8 @@
   <div class="mbox" role="dialog" aria-modal="true" aria-labelledby="mtitle">
     <div class="mtitle" id="mtitle"></div>
     <pre class="mout" id="mout"></pre>
+    <input id="minput" hidden autocomplete="off" spellcheck="false">
+    <label class="chk" id="mcheckw" hidden><input type="checkbox" id="mcheck"> <span id="mchecklabel"></span></label>
     <div class="mbtns"><button class="btn" id="mcancel" hidden>Cancel</button><button class="btn" id="mclose">Close</button></div>
   </div>
 </div>

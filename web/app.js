@@ -3,7 +3,7 @@ import { parseConflicts, choose, buildResult } from './conflict.js';
 
 const ROW = 28, LANE = 16, PAD = 14, PAGE = 1500;
 const DESKTOP = !!(window.gitGraph && window.gitGraph.desktop); // running inside the Electron shell
-const API = 7; // must match API_VERSION in server.py
+const API = 8; // must match API_VERSION in server.py
 const OUTDATED = DESKTOP
   ? "This window's git-graph server is running older code than the page.\n\nRestart it: View → Restart Server (Ctrl+Shift+R)."
   : 'The git-graph server is running older code than this page.\n\nStop it (Ctrl+C) and start it again.';
@@ -15,6 +15,9 @@ const S = {
   busy: null, // name of the running write action (one at a time)
   draft: { summary: '', desc: '', amend: false }, // commit message survives refreshes
   pullMode: (() => { try { return localStorage.getItem('gg:pullMode') || 'ff'; } catch { return 'ff'; } })(),
+  autoFetch: (() => { try { const v = localStorage.getItem('gg:autoFetch'); return v === null ? 5 : +v; } catch { return 5; } })(), // minutes, 0 = off
+  autoFetchFailed: false, // paused after a failure until a manual Fetch works
+  stashes: [],
 };
 const $ = q => document.querySelector(q);
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -55,6 +58,9 @@ function openModal(title, text, ok, cancel, tone) {
   $('#mtitle').textContent = title;
   $('#mtitle').className = 'mtitle ' + (tone || 'err');
   $('#mout').textContent = text;
+  $('#mout').hidden = !text;
+  $('#minput').hidden = true;
+  $('#mcheckw').hidden = true;
   $('#mclose').textContent = ok;
   $('#mclose').classList.toggle('primary', !!cancel);
   $('#mclose').classList.remove('danger');
@@ -72,6 +78,22 @@ function confirmModal(title, text, ok, danger) {
   $('#mclose').classList.toggle('danger', !!danger);
   if (danger) $('#mcancel').focus(); // a stray Enter must not delete things
   return new Promise(res => { modalDone = res; });
+}
+/** Ask for a line of text (and optionally a checkbox). Resolves {value, checked} or null. */
+async function promptModal(title, text, ok, { value = '', placeholder = '', check = null, checked = false } = {}) {
+  if (modalDone) closeModal(false);
+  openModal(title, text, ok, true, 'ask');
+  const inp = $('#minput');
+  inp.hidden = false;
+  inp.value = value;
+  inp.placeholder = placeholder;
+  $('#mcheckw').hidden = !check;
+  $('#mchecklabel').textContent = check || '';
+  $('#mcheck').checked = checked;
+  inp.focus();
+  inp.select();
+  const okd = await new Promise(res => { modalDone = res; });
+  return okd ? { value: inp.value, checked: $('#mcheck').checked } : null;
 }
 function closeModal(result) {
   $('#modal').hidden = true;
@@ -221,7 +243,8 @@ function fileLi(f, i, area) {
   const sides = S.detail && S.detail.sides;
   const pick = area === 'unstaged' && f.st === 'U' && sides
     ? ['ours', 'theirs'].map(s => `<button class="fa wide" data-side="${s}" data-ci="${i}" title="Resolve with ${esc(sides[s].name)}'s whole file">${esc(sides[s].short)}</button>`).join('') : '';
-  const btn = pick + (area === 'unstaged' ? `<button class="fa" data-stage="${i}" title="${f.st === 'U' ? 'Mark resolved (stage as it is now)' : 'Stage file'}">+</button>`
+  const discard = area && f.st !== 'U' ? `<button class="fa" data-discard="${i}" title="Discard changes to this file">↺</button>` : '';
+  const btn = pick + discard + (area === 'unstaged' ? `<button class="fa" data-stage="${i}" title="${f.st === 'U' ? 'Mark resolved (stage as it is now)' : 'Stage file'}">+</button>`
     : area === 'staged' ? `<button class="fa" data-unstage="${i}" title="Unstage file">−</button>` : '');
   return `<li data-f="${i}" title="${esc(f.old ? f.old + ' → ' + f.path : f.path)}"><span class="st st-${f.st}">${f.st}</span><span class="fp"><bdi><span class="dir">${esc(dir)}</span>${esc(base)}</bdi></span><span class="ns">${ns}</span>${btn}</li>`;
 }
@@ -240,7 +263,8 @@ function commitHtml(d) {
     + `<div class="dsec"><div class="who">${avatar(d.an, d.ae, 1)}<div><div><b>${esc(d.an)}</b> <span class="mut">&lt;${esc(d.ae)}&gt;</span></div><div class="mut" title="${absd(d.at)}">${absd(d.at)} · ${rel(d.at)}</div>${committer}</div></div>`
     + `<div class="kv"><span class="mut">commit</span><code>${d.h}</code><button class="btn sm" data-copy="${d.h}">copy</button></div>`
     + `<div class="kv"><span class="mut">${d.p.length > 1 ? 'parents' : 'parent'}</span>${parents}</div></div>`
-    + filesBlock(d.files, d.p.length > 1 ? 'Merge commit: changes shown against first parent' : '');
+    + filesBlock(d.files, S.stashes.some(s => s.h === d.h) ? 'Stash: changes to tracked files (untracked files it saved are not listed)'
+      : d.p.length > 1 ? 'Merge commit: changes shown against first parent' : '');
 }
 // Working tree: unstaged + staged lists (like `git status`) and the commit box.
 function wipHtml(d) {
@@ -250,7 +274,9 @@ function wipHtml(d) {
     + (!ro && files.length ? `<button class="btn sm" data-all="${area}">${allLabel}</button>` : '') + '</div>'
     + (files.length ? `<ul class="files">${files.map(f => fileLi(f, d.files.indexOf(f), ro ? '' : area)).join('')}</ul>`
       : `<div class="note">${area === 'staged' ? 'Nothing staged yet' : 'No unstaged changes'}</div>`);
-  return `<div class="dsec"><div class="dsubj">Uncommitted changes</div><div class="mut">on ${esc(d.branch || 'detached HEAD')}${d.head ? ' · HEAD ' + d.head.slice(0, 7) : ''}</div></div>`
+  const tools = ro || d.op || d.conflicts.length ? '' : '<div class="wtools"><button class="btn sm" data-wip="stash" title="Save all changes in a stash and clean the working tree">Stash</button>'
+    + '<button class="btn sm dangerous" data-wip="discard" title="Throw away all uncommitted changes">Discard all…</button></div>';
+  return `<div class="dsec"><div class="whead"><div><div class="dsubj">Uncommitted changes</div><div class="mut">on ${esc(d.branch || 'detached HEAD')}${d.head ? ' · HEAD ' + d.head.slice(0, 7) : ''}</div></div>${tools}</div></div>`
     + opBar(d)
     + sec('Unstaged', d.unstaged, 'unstaged', 'Stage all')
     + sec('Staged', d.staged, 'staged', 'Unstage all')
@@ -258,6 +284,11 @@ function wipHtml(d) {
 }
 // Merge / rebase / cherry-pick in progress: what's happening, conflicts left, how to finish.
 function opBar(d) {
+  if (!d.op && d.conflicts.length) { // e.g. a stash that didn't apply cleanly
+    const n = d.conflicts.length;
+    return `<div class="opbar"><div class="optitle">Conflicts in the working tree</div><div><span class="del">${n} file${n == 1 ? '' : 's'} with conflicts</span></div>`
+      + `<div class="mut">Click a conflicted file to resolve it here, or keep one side with ${esc(d.sides.ours.short)} / ${esc(d.sides.theirs.short)}.</div></div>`;
+  }
   if (!d.op) return '';
   const n = d.conflicts.length;
   const finish = d.op === 'rebase' ? 'then Continue rebase' : 'then Commit to finish';
@@ -358,7 +389,36 @@ async function runAction(name, label, fn) {
     }
   }
 }
-const doFetch = () => runAction('fetch', 'Fetch', () => post('/api/fetch'));
+const doFetch = () => runAction('fetch', 'Fetch', async () => {
+  const r = await post('/api/fetch');
+  S.autoFetchFailed = false; // a manual fetch that works resumes auto-fetch
+  return r;
+});
+
+// Auto-fetch: keeps the ↓ badges and the merge "behind" check current. Runs when the last fetch
+// (FETCH_HEAD's time, from the server) is older than the interval; quietly pauses after a failure.
+async function autoFetchTick() {
+  const st = S.state;
+  if (!S.autoFetch || !st || st.readOnly || S.busy || S.loading || S.autoFetchFailed || document.hidden) return;
+  if (Date.now() / 1000 - (st.lastFetch || 0) < S.autoFetch * 60) return;
+  S.busy = 'fetch';
+  renderActions();
+  try { await post('/api/fetch'); }
+  catch (e) {
+    S.autoFetchFailed = true;
+    toast(`Auto-fetch paused: ${lastLine(e.message).slice(0, 140)} (click Fetch to retry)`);
+  } finally {
+    S.busy = null;
+    renderActions();
+    await load();
+  }
+}
+function setAutoFetch(min) {
+  S.autoFetch = min;
+  try { localStorage.setItem('gg:autoFetch', String(min)); } catch { /* storage unavailable */ }
+  renderActions();
+  autoFetchTick();
+}
 const doPull = () => runAction('pull', 'Pull', () => post('/api/pull', { mode: S.pullMode }));
 const doPush = () => runAction('push', 'Push', async () => {
   const r = await post('/api/push');
@@ -431,7 +491,7 @@ async function doMerge(kind, name, mode) {
 }
 const conflictText = (r, finish) => `${r.conflicts.length} file${r.conflicts.length == 1 ? '' : 's'} with conflicts:\n  `
   + r.conflicts.join('\n  ')
-  + `\n\nResolve them in your editor, stage them (+ in the panel), then ${finish}. Or use Abort.\n\ngit said:\n${r.output}`;
+  + `\n\nClick a conflicted file in the panel to resolve it (or keep one side), then ${finish}.\n\ngit said:\n${r.output}`;
 const doAbort = async op => {
   if (!await confirmModal(`Abort the ${op}?`, `Conflict resolutions made so far are thrown away and the branch goes back to how it was before the ${op} started.`, `Abort ${op}`)) return;
   runAction('abort', `Abort ${op}`, () => post('/api/abort'));
@@ -460,6 +520,64 @@ async function doDeleteBranch(r) {
   });
 }
 
+// ------------------------------------------------------------------ stash / new branch / discard
+
+async function doStash() {
+  const r = await promptModal('Stash changes',
+    'All uncommitted changes, untracked files included, are saved in a stash and the working tree becomes clean.',
+    'Stash', { placeholder: 'Message (optional)' });
+  if (r) runAction('stash', 'Stash', () => post('/api/stash', { message: r.value }));
+}
+function doStashApply(s, pop) {
+  runAction('stash', pop ? 'Pop stash' : 'Apply stash', async () => {
+    const r = await post('/api/stash-apply', { index: s.index, h: s.h, pop });
+    if (!r.conflicts) return r;
+    showModal('Stash applied with conflicts', conflictText(r, 'you\'re done (the stash is kept: drop it once everything looks right)'));
+    return null;
+  });
+}
+async function doStashDrop(s) {
+  if (!await confirmModal('Drop this stash?', `${s.msg}\n\nThe stashed changes are deleted.`, 'Drop', true)) return;
+  runAction('stash', 'Drop stash', () => post('/api/stash-drop', { index: s.index, h: s.h }));
+}
+function stashActions(s) {
+  return [
+    { label: 'Apply (keep the stash)', action: () => doStashApply(s, false) },
+    { label: 'Pop (apply and delete the stash)', action: () => doStashApply(s, true) },
+    { sep: true },
+    { label: 'Drop…', danger: true, action: () => doStashDrop(s) },
+  ];
+}
+async function showStash(s) {
+  S.sel = null;
+  closeDiff();
+  if (isConflictOpen()) closeConflict();
+  render();
+  document.querySelectorAll('.sb-item.stash').forEach(el => el.classList.toggle('on', +el.dataset.stash === s.index));
+  await showDetail(s.h);
+}
+
+/** New branch at a commit (hash) or, without one, at HEAD. */
+async function doCreateBranch(from, where) {
+  const r = await promptModal('New branch', `Starts at ${where}.`, 'Create branch',
+    { placeholder: 'branch-name', check: 'Check out the new branch', checked: true });
+  if (!r || !r.value.trim()) return;
+  runAction('branch', 'New branch', async () => {
+    const res = await post('/api/branch', { name: r.value.trim(), from, checkout: r.checked });
+    return { output: res.output || `Created ${r.value.trim()}` };
+  });
+}
+
+async function doDiscard(paths) {
+  const d = S.detail, all = !paths;
+  const list = all ? [...new Set(d.files.map(f => f.path))] : paths;
+  const shown = list.slice(0, 12).map(p => '  ' + p).join('\n') + (list.length > 12 ? `\n  … and ${list.length - 12} more` : '');
+  if (!await confirmModal(`Discard changes in ${list.length} file${list.length == 1 ? '' : 's'}?`,
+    `${shown}\n\nThey go back to the last commit; new untracked files are deleted. This can't be undone.\n(Stash keeps a copy instead.)`,
+    'Discard', true)) return;
+  runAction('discard', 'Discard', () => post('/api/discard', all ? { all: true } : { paths }));
+}
+
 /** "Merge X into <current>" entries, or none when X is the current branch / no branch is checked out. */
 function mergeItems(kind, name, label) {
   const cur = S.refs.find(x => x.type === 'branch' && x.current), op = S.state && S.state.op;
@@ -482,6 +600,7 @@ function refActions(r) {
         : { label: r.upstream && !r.gone ? `Fast-forward from ${r.upstream}${behind}` : 'Fast-forward (no upstream)', disabled: !r.upstream || r.gone, action: () => doFF(r.name) },
       ...mergeItems('branch', r.name, r.short),
       { sep: true },
+      { label: `New branch from ${r.short}…`, action: () => doCreateBranch(r.target, r.short) },
       { label: 'Copy branch name', action: () => copyText(r.name) },
       { label: r.current ? 'Delete (switch to another branch first)' : `Delete ${r.short}…`, disabled: r.current, danger: true, action: () => doDeleteBranch(r) },
     ];
@@ -520,8 +639,10 @@ const hideMenu = () => { $('#ctx').hidden = true; };
 function branchMenu() {
   const b = $('#branch').getBoundingClientRect();
   const locals = S.refs.filter(r => r.type === 'branch').sort((a, c) => (c.current ? 1 : 0) - (a.current ? 1 : 0));
-  const items = locals.map(r => ({ label: r.short, on: r.current, disabled: r.current, action: () => doCheckout({ branch: r.name }) }));
-  if (!items.length) items.push({ label: 'No local branches', disabled: true });
+  const cur = locals.find(r => r.current);
+  const items = [{ label: 'New branch…', action: () => doCreateBranch(null, cur ? cur.short : 'HEAD') }, { sep: true }];
+  items.push(...locals.map(r => ({ label: r.short, on: r.current, disabled: r.current, action: () => doCheckout({ branch: r.name }) })));
+  if (!locals.length) items.push({ label: 'No local branches', disabled: true });
   items.push({ sep: true }, { label: 'Remote branches are in the sidebar (double-click to check out)', disabled: true });
   showMenu(b.left, b.bottom + 4, items);
 }
@@ -539,6 +660,11 @@ function renderActions() {
     b.querySelector('span').textContent = busy === id ? label[id] : id[0].toUpperCase() + id.slice(1);
   }
   $('#pullMode').disabled = !!busy;
+  $('#fetchMode').disabled = !!busy;
+  const ago = st.lastFetch ? rel(st.lastFetch) : 'never';
+  $('#fetch').title = `Fetch all remotes · last fetch ${ago}`
+    + (S.autoFetch ? ` · auto every ${S.autoFetch} min${S.autoFetchFailed ? ' (paused after an error)' : ''}` : ' · auto-fetch off');
+  document.querySelectorAll('#fetchMenu button').forEach(b => b.classList.toggle('on', +b.dataset.every === S.autoFetch));
   $('#pullN').textContent = cur && cur.behind ? '↓' + cur.behind : '';
   $('#pushN').textContent = cur && cur.ahead ? '↑' + cur.ahead : '';
   const modes = { ff: 'fast-forward only', merge: 'merge', rebase: 'rebase' };
@@ -738,7 +864,8 @@ function renderSidebar() {
   side.innerHTML = `<div class="sf"><input id="sbq" placeholder="Filter refs" value="${esc(S.sbq)}" autocomplete="off" spellcheck="false"></div>`
     + sec('local', 'Local', loc, loc.map(item).join(''))
     + sec('remote', 'Remote', rem, Object.keys(byRem).map(k => `<div class="sb-sub">${esc(k)}</div>` + byRem[k].map(item).join('')).join(''))
-    + sec('tags', 'Tags', tags, tags.map(item).join(''));
+    + sec('tags', 'Tags', tags, tags.map(item).join(''))
+    + sec('stashes', 'Stashes', S.stashes, S.stashes.map(s => `<div class="sb-item stash${S.detail && S.detail.h === s.h ? ' on' : ''}" data-stash="${s.index}" title="${esc(s.msg)}\n${absd(s.t)}\nClick to view, double-click to apply, right-click for more"><span class="nm">${esc(s.msg.replace(/^(WIP on|On) [^:]*: /, ''))}</span><span class="ab">${rel(s.t)}</span></div>`).join(''));
   side.scrollTop = scroll;
   if (focused) { const i = $('#sbq'); i.focus(); i.setSelectionRange(i.value.length, i.value.length); }
 }
@@ -779,7 +906,8 @@ async function load(first) {
   try {
     const vp = $('#vp'), ai = Math.floor(vp.scrollTop / ROW), anchor = S.commits[ai] && S.commits[ai].h, off = vp.scrollTop - ai * ROW;
     const n = Math.max(PAGE, S.commits.filter(c => !c.wip).length);
-    const [st, refs, log] = await Promise.all([api('/api/state'), api('/api/refs'), api('/api/log?limit=' + n)]);
+    const [st, refs, log, stashes] = await Promise.all([api('/api/state'), api('/api/refs'), api('/api/log?limit=' + n), api('/api/stashes')]);
+    S.stashes = stashes;
     if ((st.api || 1) !== API && !S.warnedApi) {
       // page files were updated but the server process wasn't: restart it (desktop) or say so
       S.warnedApi = true;
@@ -855,6 +983,17 @@ async function loadMore(force) {
 
 $('#vp').addEventListener('scroll', schedule);
 addEventListener('resize', schedule);
+$('#rows').addEventListener('contextmenu', e => {
+  const row = e.target.closest('.row[data-i]'), c = row && S.commits[+row.dataset.i];
+  if (!c || c.wip) return;
+  e.preventDefault();
+  const ro = S.state && S.state.readOnly;
+  showMenu(e.clientX, e.clientY, [
+    ...(ro ? [] : [{ label: 'Create branch here…', action: () => doCreateBranch(c.h, `${c.h.slice(0, 7)} "${c.s.slice(0, 50)}"`) }, { sep: true }]),
+    { label: 'Copy commit hash', action: () => copyText(c.h) },
+    { label: 'Copy commit message', action: () => copyText(c.s) },
+  ]);
+});
 $('#rows').addEventListener('click', e => {
   if (e.target.id === 'more') return loadMore();
   const r = e.target.closest('.row[data-i]');
@@ -864,6 +1003,10 @@ $('#detail').addEventListener('click', e => {
   const d = S.detail, files = d && d.files;
   const sd = e.target.closest('[data-side]');
   if (sd) return doResolveSide(files[+sd.dataset.ci].path, sd.dataset.side);
+  const dc = e.target.closest('[data-discard]');
+  if (dc) return doDiscard([files[+dc.dataset.discard].path]);
+  const wt = e.target.closest('[data-wip]');
+  if (wt) return wt.dataset.wip === 'stash' ? doStash() : doDiscard(null);
   const st = e.target.closest('[data-stage],[data-unstage]');
   if (st) {
     const un = 'unstage' in st.dataset, f = files[+(un ? st.dataset.unstage : st.dataset.stage)];
@@ -894,7 +1037,7 @@ $('#detail').addEventListener('change', e => {
 $('#fetch').addEventListener('click', doFetch);
 $('#pull').addEventListener('click', doPull);
 $('#push').addEventListener('click', doPush);
-$('#pullMode').addEventListener('click', e => { e.stopPropagation(); $('#pullMenu').hidden = !$('#pullMenu').hidden; });
+$('#pullMode').addEventListener('click', e => { e.stopPropagation(); $('#fetchMenu').hidden = true; $('#pullMenu').hidden = !$('#pullMenu').hidden; });
 $('#pullMenu').addEventListener('click', e => {
   const b = e.target.closest('[data-mode]');
   if (!b) return;
@@ -904,7 +1047,18 @@ $('#pullMenu').addEventListener('click', e => {
   renderActions();
   doPull();
 });
-document.addEventListener('click', e => { if (!e.target.closest('.split')) $('#pullMenu').hidden = true; });
+$('#fetchMode').addEventListener('click', e => { e.stopPropagation(); $('#pullMenu').hidden = true; $('#fetchMenu').hidden = !$('#fetchMenu').hidden; });
+$('#fetchMenu').addEventListener('click', e => {
+  const b = e.target.closest('[data-every]');
+  if (!b) return;
+  $('#fetchMenu').hidden = true;
+  setAutoFetch(+b.dataset.every);
+});
+setInterval(autoFetchTick, 20000);
+setTimeout(autoFetchTick, 4000); // soon after opening, if the last fetch is old
+document.addEventListener('click', e => {
+  if (!e.target.closest('.split')) { $('#pullMenu').hidden = true; $('#fetchMenu').hidden = true; }
+});
 $('#cbody').addEventListener('click', e => {
   const blk = e.target.closest('.cblock');
   if (!blk || !CE.parsed) return;
@@ -924,15 +1078,25 @@ $('#cclose').addEventListener('click', closeConflict);
 $('#mclose').addEventListener('click', () => closeModal(true));
 $('#mcancel').addEventListener('click', () => closeModal(false));
 $('#modal').addEventListener('click', e => { if (e.target.id === 'modal') closeModal(false); });
-$('#side').addEventListener('click', e => { const it = e.target.closest('.sb-item'); if (it) jump(it.dataset.t); });
+const sideStash = e => { const it = e.target.closest('.sb-item.stash'); return it && S.stashes[+it.dataset.stash]; };
+$('#side').addEventListener('click', e => {
+  const s = sideStash(e);
+  if (s) return showStash(s);
+  const it = e.target.closest('.sb-item');
+  if (it) jump(it.dataset.t);
+});
 const sideRef = e => { const it = e.target.closest('.sb-item'); return it && findRef(it.dataset.kind, it.dataset.name); };
 $('#side').addEventListener('dblclick', e => {
+  const s = sideStash(e);
+  if (s) { if (!(S.state && S.state.readOnly)) doStashApply(s, false); return; }
   const r = sideRef(e);
   if (!r || (S.state && S.state.readOnly) || r.type === 'tag') return;
   const first = refActions(r)[0];
   if (!first.disabled) first.action();
 });
 $('#side').addEventListener('contextmenu', e => {
+  const s = sideStash(e);
+  if (s) { e.preventDefault(); if (!(S.state && S.state.readOnly)) showMenu(e.clientX, e.clientY, stashActions(s)); return; }
   const r = sideRef(e);
   if (!r || (S.state && S.state.readOnly)) return;
   e.preventDefault();
@@ -1014,8 +1178,9 @@ document.addEventListener('keydown', e => {
   const inp = e.target.matches && e.target.matches('input,textarea');
   const msg = e.target.id === 'csum' || e.target.id === 'cdesc';
   if (!$('#modal').hidden) {
-    // Enter = the focused button (OK/Close by default), Esc = cancel
+    // Enter = the focused button (OK/Close by default) or submit from the text box, Esc = cancel
     if (e.key === 'Escape') { e.preventDefault(); closeModal(false); }
+    else if (e.key === 'Enter' && e.target.id === 'minput') { e.preventDefault(); closeModal(true); }
     return;
   }
   if (msg && e.key === 'Enter' && (e.ctrlKey || e.metaKey)) { e.preventDefault(); doCommit(); return; }
@@ -1023,7 +1188,7 @@ document.addEventListener('keydown', e => {
   if (e.key === 'Escape') {
     if (!$('#ctx').hidden) { hideMenu(); return; }
     if (isConflictOpen()) { if (inp) e.target.blur(); else closeConflict(); return; } // Esc in a text box only leaves it
-    if (!$('#pullMenu').hidden) { $('#pullMenu').hidden = true; return; }
+    if (!$('#pullMenu').hidden || !$('#fetchMenu').hidden) { $('#pullMenu').hidden = true; $('#fetchMenu').hidden = true; return; }
     if (!$('#diff').hidden) return closeDiff();
     if (msg) { e.target.blur(); return; } // never wipe a commit message
     if (e.target.id === 'q' || e.target.id === 'sbq') {
