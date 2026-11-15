@@ -26,7 +26,8 @@ async function refresh() {
   if (loading) return;
   loading = true;
   loadIssues(); // cached for a minute in main; ↻ reloads
-  loadEnv();    // cached in main until Home's repositories change sides (or 10 minutes)
+  loadSentry(); // the same
+  loadEnv();   // cached in main until Home's repositories change sides (or 10 minutes)
   try {
     repos = await api.list();
     render();
@@ -140,10 +141,10 @@ document.addEventListener('keydown', e => {
     if (!$('envPanel').hidden) { setEnvOpen(false); return; }
     $('menu').hidden = true;
     const a = document.activeElement;
-    if (a && ['filter', 'ifilter', 'gfilter'].includes(a.id)) { a.value = ''; a.dispatchEvent(new Event('input')); a.blur(); }
+    if (a && ['filter', 'ifilter', 'gfilter', 'sfilter'].includes(a.id)) { a.value = ''; a.dispatchEvent(new Event('input')); a.blur(); }
   }
   // "/" filters the view being shown
-  const f = VIEW === 'jira' ? $('ifilter') : VIEW === 'github' ? $('gfilter') : $('filter');
+  const f = VIEW === 'jira' ? $('ifilter') : VIEW === 'github' ? $('gfilter') : VIEW === 'sentry' ? $('sfilter') : $('filter');
   if (e.key === '/' && $('dlg').hidden && !f.hidden && document.activeElement !== f) { e.preventDefault(); f.focus(); }
 });
 
@@ -215,6 +216,7 @@ function closeDialog() {
   if (dlgLocked || $('dlg').hidden) return;
   CL = null;
   SW = null;
+  SI = null;
   const d = $('dlg');
   d.classList.add('closing'); // slides out, then goes away
   clearTimeout(closeDialog.t);
@@ -278,7 +280,7 @@ function renderIntegrations(st) {
   // one tab per integration (left), its settings on the right
   const tab = (id, name, on, note) => `<button class="itab${IN.tab === id ? ' on' : ''}" data-tab="${id}">`
     + `<span class="idot${on ? ' on' : ''}"></span><span><b>${name}</b><small>${note}</small></span></button>`;
-  const panel = IN.tab === 'jira' ? jiraCard(st)
+  const panel = IN.tab === 'jira' ? jiraCard(st) : IN.tab === 'sentry' ? sentryCard(st)
     : `<div class="icard"><div class="ihead"><b>GitHub</b><span class="badge${g.connected ? ' on' : ''}">${g.connected ? 'Connected' : d ? 'Signing in…' : 'Not connected'}</span><span class="sp"></span>`
       + (g.connected ? '<button class="btn" id="ghOff">Disconnect</button>' : '') + '</div>'
       + gh + `<div class="err">${esc(IN.error)}</div></div>`;
@@ -286,6 +288,7 @@ function renderIntegrations(st) {
     + '<div class="itabs"><nav>'
     + tab('github', 'GitHub', g.connected, g.connected ? '@' + esc(g.login) : 'Clone your repositories')
     + tab('jira', 'Jira', st.jira.connected, st.jira.connected ? esc(st.jira.site.replace('https://', '')) : 'Issues and branches')
+    + tab('sentry', 'Sentry', st.sentry.connected, st.sentry.connected ? esc(st.sentry.org) : 'Errors and stack traces')
     + `</nav><div class="dbody">${panel}</div></div>`, 'wide');
   IN.error = '';
   document.querySelectorAll('.itab').forEach(b => b.addEventListener('click', async () => {
@@ -293,6 +296,7 @@ function renderIntegrations(st) {
     renderIntegrations(await api.integrations());
   }));
   if (IN.tab === 'jira') bindJiraCard(st);
+  if (IN.tab === 'sentry') bindSentryCard(st);
   const on = (id, fn) => { const el = $(id); if (el) el.addEventListener('click', fn); };
   const busy = (id, text) => { const b = $(id); if (b) { b.disabled = true; b.textContent = text; } };
   on('ghSignIn', async () => {
@@ -411,6 +415,94 @@ function bindJiraCard(st) {
     renderIntegrations(r.status);
   });
   if ($('jiAfter')) $('jiAfter').addEventListener('keydown', e => { if (e.key === 'Enter') $('jiPushSave').click(); });
+}
+
+// Sentry: address (sentry.io by default) + a personal token; the organization; each repository's project
+function sentryCard(st) {
+  const s = st.sentry, host = s.host || 'https://sentry.io';
+  const tokenUrl = `${host}/settings/account/api/auth-tokens/`;
+  const head = `<div class="ihead"><b>Sentry</b><span class="badge${s.connected ? ' on' : ''}">${s.connected ? 'Connected' : 'Not connected'}</span><span class="sp"></span>`
+    + (s.connected ? '<button class="btn" id="seOff">Disconnect</button>' : '') + '</div>';
+  if (!s.connected) {
+    return `<div class="icard">${head}`
+      + (s.lost ? '<div class="err" style="margin-bottom:8px">The saved token can\'t be read any more. Paste it again to reconnect.</div>' : '')
+      + '<div class="help">Unresolved errors of your apps on Home and in each repository, with their stack traces: a frame opens its file in your editor. '
+      + `<a href="${esc(tokenUrl)}" target="_blank">Create a personal token</a> (Settings → Account → API → Personal Tokens) with the scopes `
+      + '<b>org:read</b>, <b>project:read</b>, <b>event:read</b> and <b>event:write</b> (to resolve and ignore issues), then paste it here. Stored encrypted by Windows.</div>'
+      + `<div class="field"><label for="seHost">Sentry address</label><input id="seHost" placeholder="sentry.io" autocomplete="off" spellcheck="false" value="${esc(s.host && s.host !== 'https://sentry.io' ? s.host : '')}" title="sentry.io, or your self-hosted Sentry's address"></div>`
+      + '<div class="irow"><input id="seTok" type="password" placeholder="Personal token (sntryu_…)" autocomplete="off" spellcheck="false"><button class="btn primary" id="seOn">Connect</button></div>'
+      + `<div class="err" id="seErr">${esc(IN.sentryError || '')}</div></div>`;
+  }
+  const orgs = s.orgs.length > 1
+    ? `<div class="irow"><span class="help" style="flex:1">Organization</span><select id="seOrg">${s.orgs.map(o => `<option value="${esc(o.slug)}"${o.slug === s.org ? ' selected' : ''}>${esc(o.name)} (${esc(o.slug)})</option>`).join('')}</select></div>`
+    : '';
+  return `<div class="icard">${head}`
+    + `<div>Signed in as <b>${esc(s.name)}</b> <span class="mut">${esc(s.email)}</span> in <b>${esc(s.org)}</b> on <a class="help" href="${esc(host)}" target="_blank" style="color:var(--acc)">${esc(host.replace(/^https?:\/\//, ''))}</a>.</div>`
+    + '<div class="help">The token is stored encrypted by Windows for your user account; Disconnect deletes it (revoke it in Sentry too if you like).</div>'
+    + orgs
+    + '<details id="seMap" open><summary>Repositories and their projects</summary><div class="help">Each repository shows the issues of one project. '
+    + '<b>Auto</b> picks the project named like the repository\'s folder or remote.</div><div id="seRepos" class="help">Loading projects…</div></details>'
+    + `<div class="err" id="seErr">${esc(IN.sentryError || '')}</div></div>`;
+}
+async function loadSentryRepos(fresh) {
+  const box = $('seRepos');
+  if (!box) return;
+  const r = await api.sentryRepos(fresh);
+  if (!$('seRepos')) return;
+  if (!r || !r.ok) { box.innerHTML = `<span class="err">${esc((r && r.error) || 'Could not load the projects.')}</span>`; return; }
+  if (!r.repos.length) { box.textContent = 'No repositories on Home yet.'; return; }
+  const name = id => { const p = r.projects.find(x => x.id === id); return p ? p.slug : ''; };
+  box.innerHTML = '<table class="semap">' + r.repos.map(x => {
+    const auto = x.how === 'guess' ? `Auto: ${esc(name(x.project))}` : 'Auto: no project matches';
+    const cur = x.how === 'set' ? x.project : x.how === 'off' ? 'off' : 'auto';
+    return `<tr><td title="${esc(x.path)}">${esc(x.title)}</td><td><select data-semap="${esc(x.path)}">`
+      + `<option value="auto"${cur === 'auto' ? ' selected' : ''}>${auto}</option><option value="off"${cur === 'off' ? ' selected' : ''}>None (off)</option>`
+      + r.projects.map(p => `<option value="${esc(p.id)}"${cur === p.id ? ' selected' : ''}>${esc(p.slug)}${p.name !== p.slug ? ` · ${esc(p.name)}` : ''}</option>`).join('')
+      + '</select></td></tr>';
+  }).join('') + '</table>';
+}
+function bindSentryCard() {
+  IN.sentryError = '';
+  const on = (id, fn) => { const el = $(id); if (el) el.addEventListener('click', fn); };
+  const err = m => { if ($('seErr')) $('seErr').textContent = m; };
+  on('seOn', async () => {
+    const b = $('seOn');
+    b.disabled = true; b.textContent = 'Checking…';
+    const r = await api.sentryConnect({ host: $('seHost').value, token: $('seTok').value });
+    if (r && r.ok) {
+      toast(`Sentry connected as ${r.status.sentry.name || r.status.sentry.email}`);
+      renderIntegrations(r.status);
+      Object.assign(SE, { list: null, error: '' });
+      loadSentry(true);
+      return;
+    }
+    b.disabled = false; b.textContent = 'Connect';
+    err((r && r.error) || 'Could not connect.');
+  });
+  for (const id of ['seHost', 'seTok']) if ($(id)) $(id).addEventListener('keydown', e => { if (e.key === 'Enter') $('seOn').click(); });
+  on('seOff', async () => { renderIntegrations(await api.sentryDisconnect()); toast('Sentry disconnected'); Object.assign(SE, { list: null, error: '' }); loadSentry(); });
+  if ($('seOrg')) {
+    $('seOrg').addEventListener('change', async e => {
+      const r = await api.sentryOrg(e.target.value);
+      if (!r || !r.ok) return err((r && r.error) || 'Could not switch.');
+      renderIntegrations(r.status);
+      Object.assign(SE, { list: null, error: '', proj: '' });
+      loadSentry(true);
+    });
+  }
+  if ($('seRepos')) {
+    $('seRepos').addEventListener('change', async e => {
+      const sel = e.target.closest('[data-semap]');
+      if (!sel) return;
+      const r = await api.sentryMap(sel.dataset.semap, sel.value);
+      if (!r || !r.ok) { err((r && r.error) || 'Could not save.'); return loadSentryRepos(); }
+      err('');
+      toast('Saved');
+      loadSentryRepos();
+      loadSentry(true);
+    });
+    loadSentryRepos();
+  }
 }
 
 api.onGithubDeviceDone(async r => {
@@ -783,17 +875,145 @@ function renderPulls() {
 $('gfilter').addEventListener('input', renderPulls);
 $('views').addEventListener('click', e => { if (e.target.closest('[data-view="github"]') && GH.connected) loadPulls(false); });
 
-// ------------------------------------------------------------------ views: Repositories, Jira, GitHub
+// ------------------------------------------------------------------ Sentry view: the organization's unresolved issues
+
+// SE.repos = {projectId: {path, title}}: the Home repository that shows each project
+const SE = { list: null, error: '', connected: null, loading: false, repos: {}, org: '', proj: '' };
+try { SE.proj = localStorage.getItem('gg:sentryProject') || ''; } catch { /* storage unavailable */ }
+const G = globalThis.GGSentry;
+const sctx = { esc, rel };
+
+async function loadSentry(fresh) {
+  if (SE.loading) return;
+  SE.loading = true;
+  renderSentry();
+  try {
+    const r = await api.sentryIssues(fresh);
+    if (r && r.ok) Object.assign(SE, { list: r.issues, error: '', connected: true, repos: r.repos || {}, org: r.org });
+    else if (r && r.notConnected) Object.assign(SE, { list: null, error: '', connected: false });
+    else Object.assign(SE, { error: (r && r.error) || 'Could not load the issues.', connected: true });
+  } catch (e) {
+    Object.assign(SE, { error: e.message, connected: true });
+  } finally {
+    SE.loading = false;
+    renderSentry();
+  }
+}
+function renderSentry() {
+  const box = $('slist'), n = $('nSentry');
+  $('sreload').hidden = $('sfilter').hidden = !SE.connected;
+  $('sreload').disabled = SE.loading;
+  $('sreload').textContent = SE.loading ? 'Loading…' : '↻ Reload';
+  $('sorg').textContent = SE.connected && SE.org ? SE.org : '';
+  n.textContent = SE.connected === false ? 'connect' : SE.list && SE.list.length ? String(SE.list.length) : '';
+  if (SE.connected === false) {
+    $('scount').textContent = '';
+    $('sproj').hidden = true;
+    box.innerHTML = '<div class="icta"><b>Sentry</b><div>Connect Sentry to see your apps\' unresolved errors here and in each repository, '
+      + 'with their stack traces: a frame opens its file in your editor.</div><button class="btn primary" id="sconnect">Connect Sentry…</button></div>';
+    return;
+  }
+  if (!SE.list) {
+    box.innerHTML = SE.error
+      ? `<div class="icta"><div class="err">${esc(SE.error)}</div><button class="btn" id="sretry">Try again</button></div>`
+      : '<div class="jrows" style="padding:14px;display:flex;flex-direction:column;gap:12px"><div class="skel" style="width:70%"></div><div class="skel" style="width:90%"></div><div class="skel" style="width:60%"></div></div>';
+    return;
+  }
+  // project filter: the projects that have issues, with their counts
+  const projects = new Map();
+  for (const i of SE.list) { const p = projects.get(i.project.id) || { ...i.project, n: 0 }; p.n++; projects.set(i.project.id, p); }
+  if (SE.proj && !projects.has(SE.proj)) SE.proj = '';
+  const sel = $('sproj');
+  sel.hidden = projects.size < 2;
+  sel.innerHTML = `<option value="">All projects (${SE.list.length})</option>`
+    + [...projects.values()].sort((a, b) => a.slug.localeCompare(b.slug)).map(p => `<option value="${esc(p.id)}"${p.id === SE.proj ? ' selected' : ''}>${esc(p.slug)} (${p.n})</option>`).join('');
+  const q = $('sfilter').value.trim().toLowerCase();
+  const list = SE.list.filter(i => (!SE.proj || i.project.id === SE.proj)
+    && (!q || [i.title, i.culprit, i.shortId, i.project.slug].some(x => String(x).toLowerCase().includes(q))));
+  $('scount').textContent = q || SE.proj ? `${list.length} of ${SE.list.length}` : SE.list.length;
+  const groups = new Map();
+  for (const i of list) { if (!groups.has(i.project.id)) groups.set(i.project.id, []); groups.get(i.project.id).push(i); }
+  box.innerHTML = (SE.error ? `<div class="err" style="margin-bottom:8px">${esc(SE.error)}</div>` : '')
+    + ([...groups.entries()].map(([id, l]) => {
+      const repo = SE.repos[id];
+      return `<div class="sgroup">${esc(l[0].project.slug)}<span>${l.length}</span>${repo ? `<span class="mut">· shown in ${esc(repo.title)}</span>` : ''}</div>`
+        + `<div class="slist">${l.map(i => G.row(i, sctx, { project: false })).join('')}</div>`;
+    }).join('') || `<div class="icta">${q || SE.proj ? 'No issues match.' : 'No unresolved issues. 🎉'}</div>`);
+}
+$('slist').addEventListener('click', e => {
+  if (e.target.closest('#sconnect')) return openIntegrations(() => loadSentry(true), 'sentry');
+  if (e.target.closest('#sretry')) return loadSentry(true);
+  const r = e.target.closest('.srow');
+  if (r) openSentryIssue(SE.list.find(i => i.id === r.dataset.sid));
+});
+$('slist').addEventListener('keydown', e => { const r = e.target.closest('.srow'); if (r && e.key === 'Enter') r.click(); });
+$('sfilter').addEventListener('input', renderSentry);
+$('sreload').addEventListener('click', () => loadSentry(true));
+$('sproj').addEventListener('change', e => {
+  SE.proj = e.target.value;
+  try { localStorage.setItem('gg:sentryProject', SE.proj); } catch { /* storage unavailable */ }
+  renderSentry();
+});
+
+// The issue drawer: issue + latest event; frames found in the project's repository open in the editor
+let SI = null; // {issue, detail, error, repo, repoTitle, busy}
+async function openSentryIssue(issue, fresh) {
+  if (!issue) return;
+  const w = SI = { issue, detail: null, error: '', repo: null, repoTitle: '' };
+  renderSentryIssue();
+  const r = await api.sentryIssue(issue.id, fresh);
+  if (SI !== w) return;
+  if (r && r.ok) Object.assign(w, { detail: r.issue, repo: r.repo, repoTitle: r.repoTitle });
+  else w.error = (r && r.error) || (r && r.notConnected ? 'Sentry is not connected (Integrations).' : 'Could not load the issue.');
+  renderSentryIssue();
+}
+function renderSentryIssue() {
+  const w = SI;
+  if (!w) return;
+  const i = w.detail || w.issue, scroll = $('dlg').hidden ? 0 : ($('dlg').querySelector('.dbody') || {}).scrollTop || 0;
+  openDialog('<div class="dhead">' + `<span class="sdot ${esc(i.level)}"></span>`
+    + (i.url ? `<a class="tkey" href="${esc(i.url)}" target="_blank" title="Open in Sentry">${esc(i.shortId)} ↗</a>` : `<span class="tkey">${esc(i.shortId)}</span>`)
+    + `<span class="mut">${esc(i.project.slug)}</span><span class="sp" style="flex:1"></span>`
+    + `<button class="dx" data-sreload title="Reload from Sentry">↻</button><button class="dx" data-close title="Close (Esc)">×</button></div>`
+    + `<div class="dbody">${G.body(w.issue, w.detail, sctx, { error: w.error, repoTitle: w.repoTitle })}</div>`, 'ticket');
+  const b = $('dlg').querySelector('.dbody');
+  if (b) b.scrollTop = scroll;
+}
+$('dlg').addEventListener('click', async e => {
+  if (!SI) return;
+  const w = SI;
+  if (e.target.closest('[data-sreload]')) return openSentryIssue(w.issue, true);
+  const f = e.target.closest('[data-sfile]');
+  if (f) {
+    e.preventDefault();
+    if (w.repo) api.openIn(w.repo, 'editor', f.dataset.sfile, parseInt(f.dataset.sline, 10) || null);
+    return;
+  }
+  const a = e.target.closest('[data-sact]');
+  if (!a || a.disabled) return;
+  a.disabled = true;
+  const r = await api.sentrySetStatus(a.dataset.sid, a.dataset.sact);
+  if (SI !== w) return;
+  if (!r || !r.ok) { a.disabled = false; return toast('Sentry: ' + ((r && r.error) || 'could not change the issue.')); }
+  toast(`${w.issue.shortId}: ${G.DONE[a.dataset.sact] || r.status}`);
+  w.issue = { ...w.issue, status: r.status };
+  if (w.detail) w.detail = { ...w.detail, status: r.status };
+  renderSentryIssue();
+  loadSentry(true);
+});
+
+// ------------------------------------------------------------------ views: Repositories, Jira, GitHub, Sentry
 
 let VIEW = (() => { try { return localStorage.getItem('gg:homeView') || 'repos'; } catch { return 'repos'; } })();
 function setView(v) {
-  if (!['repos', 'jira', 'github'].includes(v)) v = 'repos';
+  if (!['repos', 'jira', 'github', 'sentry'].includes(v)) v = 'repos';
   VIEW = v;
   try { localStorage.setItem('gg:homeView', v); } catch { /* storage unavailable */ }
   document.querySelectorAll('#views button').forEach(b => b.classList.toggle('on', b.dataset.view === v));
   $('vRepos').hidden = v !== 'repos';
   $('vJira').hidden = v !== 'jira';
   $('vGithub').hidden = v !== 'github';
+  $('vSentry').hidden = v !== 'sentry';
   if (v === 'github' && !GH.list && !GH.loading) loadGithub(false);
   if (v === 'jira' && !BD.boards && !BD.loading) loadBoards();
 }

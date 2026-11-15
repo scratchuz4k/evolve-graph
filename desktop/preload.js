@@ -29,7 +29,7 @@ contextBridge.exposeInMainWorld('homeApi', {
   remove: p => ipcRenderer.invoke('home:remove', p),
   reveal: p => ipcRenderer.invoke('home:reveal', p),
   move: (p, to) => ipcRenderer.invoke('home:move', p, to),
-  openIn: (p, what) => ipcRenderer.invoke('open:home', p, what),
+  openIn: (p, what, rel, line) => ipcRenderer.invoke('open:home', p, what, rel, line),
   onRefresh: cb => ipcRenderer.on('home:refresh', () => cb()),
   // integrations: the GitHub token goes in once (connect) and never comes back out
   integrations: () => ipcRenderer.invoke('int:status'),
@@ -56,6 +56,15 @@ contextBridge.exposeInMainWorld('homeApi', {
   jiraTransition: (key, id) => ipcRenderer.invoke('jira:repo:transition', key, id),
   jiraBoards: fresh => ipcRenderer.invoke('jira:boards', !!fresh),
   jiraBacklog: (board, fresh) => ipcRenderer.invoke('jira:backlog', board, !!fresh),
+  // Sentry: the token goes in once (connect) and never comes back out
+  sentryConnect: creds => ipcRenderer.invoke('int:sentry:connect', creds),
+  sentryDisconnect: () => ipcRenderer.invoke('int:sentry:disconnect'),
+  sentryOrg: slug => ipcRenderer.invoke('int:sentry:org', slug),
+  sentryRepos: fresh => ipcRenderer.invoke('int:sentry:repos', !!fresh),
+  sentryMap: (repo, choice) => ipcRenderer.invoke('int:sentry:map', repo, choice),
+  sentryIssues: fresh => ipcRenderer.invoke('sentry:issues', !!fresh),
+  sentryIssue: (id, fresh) => ipcRenderer.invoke('sentry:issue', id, !!fresh),
+  sentrySetStatus: (id, action) => ipcRenderer.invoke('sentry:setStatus', id, action),
   // clone
   cloneDefaults: () => ipcRenderer.invoke('clone:defaults'),
   clonePickParent: start => ipcRenderer.invoke('clone:pickParent', start),
@@ -84,4 +93,11 @@ contextBridge.exposeInMainWorld('jiraApi', {
   transitions: key => ipcRenderer.invoke('jira:repo:transitions', key),
   transition: (key, id) => ipcRenderer.invoke('jira:repo:transition', key, id),
   afterPush: branch => ipcRenderer.invoke('jira:repo:afterPush', branch),
+});
+
+// Sentry in repository views: the project's unresolved issues, an issue, resolve / ignore
+contextBridge.exposeInMainWorld('sentryApi', {
+  issues: fresh => ipcRenderer.invoke('sentry:repo:issues', !!fresh),
+  issue: (id, fresh) => ipcRenderer.invoke('sentry:issue', id, !!fresh),
+  setStatus: (id, action) => ipcRenderer.invoke('sentry:setStatus', id, action),
 });

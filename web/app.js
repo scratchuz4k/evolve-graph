@@ -2,6 +2,7 @@ import { layout } from './layout.js';
 import { parseConflicts, choose, buildResult } from './conflict.js';
 import { ciInit, ciWatch, ciDecorate, ciPanel } from './ci.js';
 import { initJira, jiraRefresh, jiraSidebar, jiraCard, jiraPrefill, jiraOnlyPrefix, jiraAfterPush } from './jira.js';
+import { initSentry, sentryRefresh } from './sentry.js';
 import { initOpenIn } from './openin.js';
 import { markdown } from './markdown.js';
 import { diffHtml } from './diffview.js';
@@ -1457,6 +1458,7 @@ async function load(first) {
     if (DESKTOP && window.gitGraph.report) window.gitGraph.report({ branch: st.branch, op: st.op }); // tab bar
     loadPrs(); // badges: only asks GitHub when the branches changed or a minute passed
     jiraRefresh();
+    sentryRefresh(); // the project's unresolved issues: at most once a minute
     if (first) {
       const hi = S.idx.get(st.dirty ? 'WIP' : st.head);
       render();
@@ -1866,6 +1868,7 @@ function showPanel(html) {
   render();
 }
 initJira({ S, $, esc, toast, showMenu, rel, avatar, showPanel, updateCommitBox, drawerBtns });
+initSentry({ $, esc, toast, rel, showPanel, drawerBtns });
 
 if (S.dw) setDrawerWidth(S.dw);
 if (S.sw) setSideWidth(S.sw);

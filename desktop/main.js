@@ -17,6 +17,8 @@ const fs = require('node:fs');
 const path = require('node:path');
 const github = require('./github');
 const jira = require('./jira');
+const sentry = require('./sentry');
+const openPaths = require('./open');
 const setupOpen = require('./launch');
 const { legacyDecryptor } = require('./legacy-token');
 const envcheck = require('./envcheck');
@@ -70,7 +72,7 @@ function readable(tokenB64) {
  */
 function recoverTokens() {
   if (!IS_WIN || !safeStorage.isEncryptionAvailable()) return;
-  const saved = ['github', 'jira'].map(k => state.integrations[k]).filter(x => x && x.token && !readable(x.token));
+  const saved = ['github', 'jira', 'sentry'].map(k => state.integrations[k]).filter(x => x && x.token && !readable(x.token));
   if (!saved.length) return;
   const decrypt = legacyDecryptor(path.join(app.getPath('appData'), 'git-graph', 'Local State'));
   if (!decrypt) return;
@@ -485,7 +487,12 @@ ipcMain.handle('env:inset', (e, px) => {
 // from Home
 const entry = p => ({ path: p, title: path.basename(p) || p, side: locate(p).side });
 ipcMain.handle('home:list', e => (homeOf(e) ? state.workspace.map(entry) : []));
-ipcMain.handle('home:status', e => (homeOf(e) ? runStatus(state.workspace.slice()) : []));
+ipcMain.handle('home:status', async e => {
+  if (!homeOf(e)) return [];
+  const list = await runStatus(state.workspace.slice());
+  for (const s of list) if (s && s.ok) remoteUrls.set(s.path.toLowerCase(), { at: Date.now(), url: s.remote || '' }); // Sentry's project guesses
+  return list;
+});
 ipcMain.handle('home:open', (e, p) => { const W = homeOf(e); if (W && inWorkspace(p)) showRepo(W, p); });
 ipcMain.handle('home:openWindow', (e, p) => { if (homeOf(e) && inWorkspace(p)) createWindow({ repo: p }); });
 ipcMain.handle('home:add', async e => {
@@ -552,6 +559,7 @@ function integrationsStatus() {
         ? { connected: false, lost: true, site: state.integrations.jira.site, email: state.integrations.jira.email }
         : { connected: false },
     jiraPrefs: jiraPrefs(),
+    sentry: sentryStatus(),
   };
 }
 /** Check a token with GitHub and save the connection (encrypted unless it's git's own login). */
@@ -1092,6 +1100,202 @@ ipcMain.handle('jira:repo:afterPush', (e, branch) => repoJira(e, async creds => 
   return { ok: true, key, ...r };
 }));
 
+// ------------------------------------------------------------------ Sentry (sentry.io or self-hosted: personal token)
+
+/*
+ * state.integrations.sentry = {host, token (encrypted by the OS), name, email, orgs: [{slug, name, region}], org}
+ * state.sentryPrefs = {byRepo: {"<repo path, lower case>": {id, slug, name} | {off: true}}}: the project
+ *   whose issues a repository shows. Nothing saved: the project named like its folder or its remote.
+ * Home shows every unresolved issue of the organization; a repository view, its project's.
+ */
+function sentryOrg() {
+  const s = state.integrations.sentry;
+  return (s && Array.isArray(s.orgs) && s.orgs.find(o => o.slug === s.org)) || null;
+}
+function sentryCreds() {
+  const s = state.integrations.sentry, o = sentryOrg();
+  if (!s || !s.token || !o || !safeStorage.isEncryptionAvailable()) return null;
+  try { return { host: s.host, region: o.region, org: o.slug, token: safeStorage.decryptString(Buffer.from(s.token, 'base64')) }; } catch { return null; }
+}
+function sentryPrefs() {
+  const p = state.sentryPrefs || {};
+  return { byRepo: p.byRepo && typeof p.byRepo === 'object' ? p.byRepo : {} };
+}
+function sentryStatus() {
+  const s = state.integrations.sentry;
+  if (!s) return { connected: false };
+  const info = { host: s.host, name: s.name, email: s.email, org: s.org, orgs: (s.orgs || []).map(o => ({ slug: o.slug, name: o.name })) };
+  return readable(s.token) ? { connected: true, ...info } : { connected: false, lost: !!s.token, ...info };
+}
+// projects are cached 5 minutes; issue lists and issues a minute (↻ reloads)
+let sentryProjectCache = null;              // {at, org, list}
+const sentryListCache = new Map();          // org + project id ("*" = all) -> {at, list}
+const sentryDetailCache = new Map();        // org + issue id -> {at, issue}
+const remoteUrls = new Map();               // repo path (lower case) -> {at, url}: its remote, from Home's status or asked
+function sentryForget() { sentryProjectCache = null; sentryListCache.clear(); sentryDetailCache.clear(); }
+
+async function sentryProjects(creds, fresh) {
+  const c = sentryProjectCache;
+  if (!fresh && c && c.org === creds.org && Date.now() - c.at < 300000) return c.list;
+  const list = await sentry.projects(creds);
+  sentryProjectCache = { at: Date.now(), org: creds.org, list };
+  return list;
+}
+async function remoteUrlOf(repo) {
+  const k = repo.toLowerCase(), c = remoteUrls.get(k);
+  if (c && Date.now() - c.at < 600000) return c.url;
+  const [s] = await runStatus([repo]).catch(() => []);
+  const url = s && s.ok ? s.remote || '' : '';
+  remoteUrls.set(k, { at: Date.now(), url });
+  return url;
+}
+const remoteName = url => (/([^/:\\]+?)(?:\.git)?\/*$/.exec(String(url || '')) || [])[1] || '';
+/**
+ * The project a repository shows: {project, how}: how = 'set' (chosen in Integrations), 'guess'
+ * (named like the repository), 'off' (turned off for it) or 'none' (no project matches).
+ * `known` = the remote URL when the caller has it (no git run then).
+ */
+async function sentryProjectFor(creds, repo, known) {
+  const m = sentryPrefs().byRepo[repo.toLowerCase()];
+  if (m && m.off) return { project: null, how: 'off' };
+  const list = await sentryProjects(creds);
+  if (m && m.id) { const p = list.find(x => x.id === m.id); if (p) return { project: p, how: 'set' }; }
+  const url = known !== undefined ? known : await remoteUrlOf(repo);
+  const p = sentry.guessProject([path.basename(repo), remoteName(url)], list);
+  return p ? { project: p, how: 'guess' } : { project: null, how: 'none' };
+}
+/** Home's repositories and their projects: [{path, title, how, project}] (only remotes already known). */
+async function sentryRepoList(creds) {
+  const out = [];
+  for (const p of state.workspace) {
+    const c = remoteUrls.get(p.toLowerCase()), r = await sentryProjectFor(creds, p, c ? c.url : '');
+    out.push({ path: p, title: path.basename(p), how: r.how, project: r.project ? r.project.id : null });
+  }
+  return out;
+}
+/** Each frame's file in the repository (frame.rel), when it is there: what "open in editor" opens. */
+function sentryLocateFrames(repo, issue) {
+  if (!issue.event) return issue;
+  let where;
+  try { where = locate(repo); } catch { return issue; }
+  const found = new Map();
+  const has = rel => { try { return fs.existsSync(openPaths.target(where, repo, rel).win); } catch { return false; } };
+  const exceptions = issue.event.exceptions.map(ex => ({
+    ...ex,
+    frames: ex.frames.map(f => {
+      if (!f.file) return f;
+      if (!found.has(f.file)) { if (found.size >= 40) return f; found.set(f.file, sentry.pathCandidates(f.file, f.abs).find(has) || null); }
+      return { ...f, rel: found.get(f.file) };
+    }),
+  }));
+  return { ...issue, event: { ...issue.event, exceptions } };
+}
+/** Home and repository views: fn(creds, repoView | null). */
+const anySentry = (e, fn) => {
+  const R = senderRepo(e);
+  if (!R && !homeOf(e)) return null;
+  const creds = sentryCreds();
+  if (!creds) return Promise.resolve({ ok: false, notConnected: true });
+  return fn(creds, R || null).catch(err => ({ ok: false, error: err.message }));
+};
+const SENTRY_ID = /^\d{1,20}$/;
+
+ipcMain.handle('int:sentry:connect', async (e, { host, token } = {}) => {
+  if (!homeOf(e)) return null;
+  try {
+    host = sentry.normalizeHost(host);
+    token = typeof token === 'string' ? token.trim() : '';
+    if (!/^[\w.=+/-]{20,500}$/.test(token)) throw new Error("That doesn't look like a Sentry token.");
+    const me = await sentry.whoami(host, token);
+    if (!safeStorage.isEncryptionAvailable()) throw new Error("Windows can't encrypt the token here, so it won't be saved.");
+    const old = state.integrations.sentry;
+    const org = old && old.host === host && me.orgs.some(o => o.slug === old.org) ? old.org : me.orgs[0].slug;
+    if (!old || old.host !== host || old.org !== org) state.sentryPrefs = { byRepo: {} }; // projects belong to an organization
+    state.integrations.sentry = { host, token: safeStorage.encryptString(token).toString('base64'), name: me.name, email: me.email, orgs: me.orgs, org };
+    sentryForget();
+    saveState();
+    return { ok: true, status: integrationsStatus() };
+  } catch (err) { return { ok: false, error: err.message }; }
+});
+ipcMain.handle('int:sentry:disconnect', e => {
+  if (!homeOf(e)) return null;
+  delete state.integrations.sentry;
+  sentryForget();
+  saveState();
+  return integrationsStatus();
+});
+ipcMain.handle('int:sentry:org', (e, slug) => {
+  if (!homeOf(e)) return null;
+  const s = state.integrations.sentry;
+  if (!s || !(s.orgs || []).some(o => o.slug === slug)) return { ok: false, error: 'Unknown organization.' };
+  if (s.org !== slug) { s.org = slug; state.sentryPrefs = { byRepo: {} }; sentryForget(); saveState(); }
+  return { ok: true, status: integrationsStatus() };
+});
+/** Integrations → Sentry: the organization's projects, and each Home repository's. */
+ipcMain.handle('int:sentry:repos', (e, fresh) => (homeOf(e) ? anySentry(e, async creds => ({
+  ok: true, projects: await sentryProjects(creds, fresh), repos: await sentryRepoList(creds),
+})) : null));
+/** choice: 'auto' (the project named like it), 'off', or a project id. */
+ipcMain.handle('int:sentry:map', async (e, repo, choice) => {
+  if (!homeOf(e) || !inWorkspace(repo)) return null;
+  const creds = sentryCreds();
+  if (!creds) return { ok: false, notConnected: true };
+  const p = sentryPrefs(), k = repo.toLowerCase();
+  if (choice === 'auto') delete p.byRepo[k];
+  else if (choice === 'off') p.byRepo[k] = { off: true };
+  else {
+    let list;
+    try { list = await sentryProjects(creds); } catch (err) { return { ok: false, error: err.message }; }
+    const pr = list.find(x => x.id === choice);
+    if (!pr) return { ok: false, error: 'Unknown project.' };
+    p.byRepo[k] = { id: pr.id, slug: pr.slug, name: pr.name };
+  }
+  state.sentryPrefs = p;
+  saveState();
+  return { ok: true };
+});
+/** Home's Sentry view: the organization's unresolved issues, and which repository shows each project. */
+ipcMain.handle('sentry:issues', (e, fresh) => (homeOf(e) ? anySentry(e, async creds => {
+  const k = creds.org + ' *', c = sentryListCache.get(k);
+  let list = !fresh && c && Date.now() - c.at < 60000 ? c.list : null;
+  if (!list) { list = await sentry.issues(creds, {}); sentryListCache.set(k, { at: Date.now(), list }); }
+  const repos = {};
+  for (const r of await sentryRepoList(creds)) if (r.project && !repos[r.project]) repos[r.project] = { path: r.path, title: r.title };
+  return { ok: true, issues: list, org: creds.org, host: creds.host, repos };
+}) : null));
+/** A repository view: its project's unresolved issues. */
+ipcMain.handle('sentry:repo:issues', (e, fresh) => (senderRepo(e) ? anySentry(e, async (creds, R) => {
+  const { project, how } = await sentryProjectFor(creds, R.repo);
+  if (!project) return { ok: true, project: null, how, issues: [] };
+  const k = creds.org + ' ' + project.id, c = sentryListCache.get(k);
+  let list = !fresh && c && Date.now() - c.at < 60000 ? c.list : null;
+  if (!list) { list = await sentry.issues(creds, { projectIds: [project.id] }); sentryListCache.set(k, { at: Date.now(), list }); }
+  return { ok: true, project, how, issues: list, org: creds.org };
+}) : null));
+/** The issue drawer: issue + latest event, with frames found in the repository (the view's, or the project's on Home). */
+ipcMain.handle('sentry:issue', (e, id, fresh) => anySentry(e, async (creds, R) => {
+  id = String(id);
+  if (!SENTRY_ID.test(id)) return { ok: false, error: 'Not a Sentry issue.' };
+  const k = creds.org + ' ' + id, c = sentryDetailCache.get(k);
+  let issue = !fresh && c && Date.now() - c.at < 60000 ? c.issue : null;
+  if (!issue) { issue = await sentry.issueDetail(creds, id); sentryDetailCache.set(k, { at: Date.now(), issue }); }
+  let repo = R ? R.repo : null;
+  if (!repo) {
+    const m = (await sentryRepoList(creds)).find(r => r.project && r.project === issue.project.id);
+    repo = m ? m.path : null;
+  }
+  return { ok: true, issue: repo ? sentryLocateFrames(repo, issue) : issue, repo: R ? null : repo, repoTitle: repo ? path.basename(repo) : '' };
+}));
+/** action: resolve | resolveNext | ignore | unresolve */
+ipcMain.handle('sentry:setStatus', (e, id, action) => anySentry(e, async creds => {
+  id = String(id);
+  if (!SENTRY_ID.test(id)) return { ok: false, error: 'Not a Sentry issue.' };
+  const r = await sentry.setStatus(creds, id, String(action));
+  sentryListCache.clear();
+  sentryDetailCache.delete(creds.org + ' ' + id);
+  return { ok: true, ...r };
+}));
+
 // ------------------------------------------------------------------ clone
 
 ipcMain.handle('clone:defaults', e => (homeOf(e) ? { parent: state.lastCloneParent || defaultOpenDir() } : null));
@@ -1309,6 +1513,53 @@ async function smokeRun(W) {
   await shot('home-clone.png');
   await wc.executeJavaScript(`closeDialog(); openIntegrations(null, 'jira').then(() => { document.getElementById('jiPrefs').open = true; document.getElementById('jiPush').open = true; return true; })`);
   await shot('home-integrations.png');
+  // Sentry: the Integrations tab, then the view and the issue drawer with made-up issues (no network)
+  const se = await wc.executeJavaScript(`(async () => {
+    const wait = ms => new Promise(r => setTimeout(r, ms)), q = id => document.getElementById(id);
+    closeDialog(); await wait(300);
+    q('intSide').click(); await wait(500);
+    document.querySelector('.itab[data-tab="sentry"]').click(); await wait(600);
+    const card = !!(q('seTok') || q('seRepos'));
+    closeDialog(); await wait(300);
+    const now = Date.now(), P = { id: '1', slug: 'cpq-api', name: 'CPQ API' };
+    const I = (id, type, value, culprit, level, sub, count, users) => ({ id, shortId: 'CPQ-API-' + id, title: type + ': ' + value, culprit, type, value, level, status: 'unresolved', substatus: sub,
+      unhandled: level === 'fatal', count, users, firstSeen: now - 5 * 86400e3, lastSeen: now - 600e3, url: 'https://acme.sentry.io/issues/' + id + '/', project: P,
+      trend: Array.from({ length: 24 }, (_, k) => (k * 7 + +id) % 5) });
+    Object.assign(SE, { connected: true, org: 'acme', error: '', loading: false, proj: '', repos: { 1: { path: 'x', title: 'cpq-api' } }, list: [
+      I('11', 'ErrorException', 'Undefined array key "id"', 'App\\\\Http\\\\Controllers\\\\QuoteController@show', 'error', 'new', 17, 3),
+      I('12', 'QueryException', 'SQLSTATE[23000]: Integrity constraint violation', 'App\\\\Jobs\\\\SyncPrices@handle', 'fatal', 'regressed', 1204, 41),
+      I('13', 'Warning', '<img src=x onerror="document.title=1">', 'App\\\\Services\\\\Pdf@render', 'warning', 'ongoing', 3, 1),
+    ] });
+    window.__view2 = VIEW;
+    setView('sentry'); renderSentry();
+    const rows = document.querySelectorAll('#slist .srow').length, groups = document.querySelectorAll('#slist .sgroup').length;
+    const safe = !document.querySelector('#slist img');
+    SI = { issue: SE.list[0], error: '', repo: null, repoTitle: 'cpq-api', detail: { ...SE.list[0], firstRelease: 'a1b2c3d4e5f60718293a', lastRelease: '', event: {
+      id: 'e1', date: now - 600e3, message: '', environment: 'production', release: 'a1b2c3d4e5f60718293a',
+      exceptions: [{ type: 'ErrorException', value: 'Undefined array key "id"', handled: false, frames: [
+        { file: '/app/Http/Controllers/QuoteController.php', rel: 'app/Http/Controllers/QuoteController.php', fn: 'show', line: 31, inApp: true,
+          context: [[29, '    $quote = Quote::find($id);'], [30, '    $items = $quote->items->toArray();'], [31, '    return $items["id"];'], [32, '}']] },
+        { file: '/vendor/laravel/framework/src/Illuminate/Routing/Controller.php', fn: 'callAction', line: 54, inApp: false, context: [] },
+        { file: '/vendor/laravel/framework/src/Illuminate/Routing/ControllerDispatcher.php', fn: 'dispatch', line: 43, inApp: false, context: [] },
+        { file: '/app/Http/Middleware/Tenant.php', rel: null, fn: 'handle', line: 18, inApp: true, context: [[18, '    return $next($request);']] },
+      ] }],
+      breadcrumbs: [{ at: now - 601e3, category: 'db.sql.query', level: 'info', message: 'select * from quotes where id = ?' }],
+      request: { method: 'GET', url: 'https://app.acme.io/quotes/7' },
+      tags: [{ key: 'environment', value: 'production' }, { key: 'php', value: '8.3.4' }], user: { id: '9', email: 'c@acme.io', name: '' },
+    } } };
+    renderSentryIssue(); await wait(400);
+    const d = q('dlg');
+    return { card, rows, groups, safe, frames: d.querySelectorAll('.sframe').length, open: d.querySelectorAll('[data-sfile]').length,
+      hot: d.querySelectorAll('.sctx .hot').length, lib: d.querySelectorAll('.slib').length, acts: d.querySelectorAll('[data-sact]').length, count: q('nSentry').textContent };
+  })()`);
+  await shot('home-sentry-issue.png');
+  await wc.executeJavaScript(`closeDialog(); true`);
+  await sleep(300);
+  await shot('home-sentry.png');
+  const seOk = se.card && se.rows === 3 && se.groups === 1 && se.safe && se.frames === 4 && se.open === 1 && se.hot === 2 && se.lib === 1 && se.acts === 3 && se.count === '3';
+  if (!seOk) failed = true;
+  lines.push(`SMOKE SENTRY ${seOk ? 'OK' : 'FAIL'} card=${se.card} rows=${se.rows} groups=${se.groups} htmlSafe=${se.safe} frames=${se.frames} openable=${se.open} hotLines=${se.hot} libFolds=${se.lib} actions=${se.acts} navCount=${se.count}`);
+  await wc.executeJavaScript(`Object.assign(SE, { list: null, connected: null, repos: {} }); SI = null; setView(window.__view2); loadSentry(); true`);
   await wc.executeJavaScript(`closeDialog(); ISS.list = null; ISS.connected = null; GH.list = null; GH.connected = null; setView(window.__view); loadIssues(); true`);
   lines.push(`SMOKE GITHUB VIEW rows=${gh.rows} open=${gh.open} clone=${gh.clone}`);
   if (gh.rows !== 3 || gh.open + gh.clone !== 3) failed = true;
@@ -1379,6 +1630,10 @@ async function smokeRun(W) {
       return { pill, dots, card, prefill };
     })()`);
     lines.push(`SMOKE JIRA REPO pill=${jv.pill || '-'} details=${jv.dots.join(', ') || '-'} card=${jv.card} prefill="${jv.prefill}"`);
+    // Sentry in the repository view: the pill is there (shown only with a connected Sentry and a project)
+    const sv = await R.view.webContents.executeJavaScript(`(() => { const p = document.querySelector('#spill'); return { pill: !!p, text: p && !p.hidden ? p.innerText.replace(/\\s+/g, ' ') : '' }; })()`);
+    if (!sv.pill) failed = true;
+    lines.push(`SMOKE SENTRY REPO ${sv.pill ? 'OK' : 'FAIL'} pill=${sv.text || '(hidden)'}`);
     if (jv.pill) {
       // After Push, the whole way through Jira but without moving anything: "move it to" its own status
       const [key, ...st] = jv.pill.split(' '), keep = state.jiraPrefs;
