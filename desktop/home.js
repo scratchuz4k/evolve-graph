@@ -440,24 +440,27 @@ function sentryCard(st) {
     + `<div>Signed in as <b>${esc(s.name)}</b> <span class="mut">${esc(s.email)}</span> in <b>${esc(s.org)}</b> on <a class="help" href="${esc(host)}" target="_blank" style="color:var(--acc)">${esc(host.replace(/^https?:\/\//, ''))}</a>.</div>`
     + '<div class="help">The token is stored encrypted by Windows for your user account; Disconnect deletes it (revoke it in Sentry too if you like).</div>'
     + orgs
-    + '<details id="seMap" open><summary>Repositories and their projects</summary><div class="help">Each repository shows the issues of one project. '
-    + '<b>Auto</b> picks the project named like the repository\'s folder or remote.</div><div id="seRepos" class="help">Loading projects…</div></details>'
+    + '<details id="seMap" open><summary>Projects and their repositories</summary><div class="help">The repository each project\'s code is in: its issues show there, '
+    + 'and their stack frames open its files. Several projects can share one (a backend and a frontend). '
+    + '<b>Auto</b> picks the Home repository named like the project, or whose name starts it (<code class="bn">cpq-api</code>, <code class="bn">cpq-web</code> → <code class="bn">cpq</code>).</div>'
+    + '<div id="seProjects" class="help">Loading projects…</div></details>'
     + `<div class="err" id="seErr">${esc(IN.sentryError || '')}</div></div>`;
 }
-async function loadSentryRepos(fresh) {
-  const box = $('seRepos');
+async function loadSentryProjects(fresh) {
+  const box = $('seProjects');
   if (!box) return;
-  const r = await api.sentryRepos(fresh);
-  if (!$('seRepos')) return;
+  const r = await api.sentryProjects(fresh);
+  if (!$('seProjects')) return;
   if (!r || !r.ok) { box.innerHTML = `<span class="err">${esc((r && r.error) || 'Could not load the projects.')}</span>`; return; }
-  if (!r.repos.length) { box.textContent = 'No repositories on Home yet.'; return; }
-  const name = id => { const p = r.projects.find(x => x.id === id); return p ? p.slug : ''; };
-  box.innerHTML = '<table class="semap">' + r.repos.map(x => {
-    const auto = x.how === 'guess' ? `Auto: ${esc(name(x.project))}` : 'Auto: no project matches';
-    const cur = x.how === 'set' ? x.project : x.how === 'off' ? 'off' : 'auto';
-    return `<tr><td title="${esc(x.path)}">${esc(x.title)}</td><td><select data-semap="${esc(x.path)}">`
-      + `<option value="auto"${cur === 'auto' ? ' selected' : ''}>${auto}</option><option value="off"${cur === 'off' ? ' selected' : ''}>None (off)</option>`
-      + r.projects.map(p => `<option value="${esc(p.id)}"${cur === p.id ? ' selected' : ''}>${esc(p.slug)}${p.name !== p.slug ? ` · ${esc(p.name)}` : ''}</option>`).join('')
+  if (!r.projects.length) { box.textContent = 'No projects in this organization.'; return; }
+  const title = p => { const x = r.repos.find(y => y.path === p); return x ? x.title : p; };
+  box.innerHTML = '<table class="semap">' + r.projects.map(p => {
+    const auto = p.how === 'guess' ? `Auto: ${esc(title(p.repo))}` : 'Auto: no repository matches';
+    const cur = p.how === 'set' ? p.repo : p.how === 'off' ? 'off' : 'auto';
+    return `<tr><td title="${esc(p.name)}${p.platform ? ' · ' + esc(p.platform) : ''}">${esc(p.slug)}${p.platform ? ` <span class="mut">${esc(p.platform)}</span>` : ''}</td>`
+      + `<td><select data-semap="${esc(p.id)}">`
+      + `<option value="auto"${cur === 'auto' ? ' selected' : ''}>${auto}</option><option value="off"${cur === 'off' ? ' selected' : ''}>None</option>`
+      + r.repos.map(x => `<option value="${esc(x.path)}"${cur === x.path ? ' selected' : ''}>${esc(x.title)}</option>`).join('')
       + '</select></td></tr>';
   }).join('') + '</table>';
 }
@@ -490,18 +493,18 @@ function bindSentryCard() {
       loadSentry(true);
     });
   }
-  if ($('seRepos')) {
-    $('seRepos').addEventListener('change', async e => {
+  if ($('seProjects')) {
+    $('seProjects').addEventListener('change', async e => {
       const sel = e.target.closest('[data-semap]');
       if (!sel) return;
       const r = await api.sentryMap(sel.dataset.semap, sel.value);
-      if (!r || !r.ok) { err((r && r.error) || 'Could not save.'); return loadSentryRepos(); }
+      if (!r || !r.ok) { err((r && r.error) || 'Could not save.'); return loadSentryProjects(); }
       err('');
       toast('Saved');
-      loadSentryRepos();
+      loadSentryProjects();
       loadSentry(true);
     });
-    loadSentryRepos();
+    loadSentryProjects();
   }
 }
 
@@ -877,7 +880,7 @@ $('views').addEventListener('click', e => { if (e.target.closest('[data-view="gi
 
 // ------------------------------------------------------------------ Sentry view: the organization's unresolved issues
 
-// SE.repos = {projectId: {path, title}}: the Home repository that shows each project
+// SE.repos = {projectId: {path, title}}: the Home repository each project's code is in
 const SE = { list: null, error: '', connected: null, loading: false, repos: {}, org: '', proj: '' };
 try { SE.proj = localStorage.getItem('gg:sentryProject') || ''; } catch { /* storage unavailable */ }
 const G = globalThis.GGSentry;
@@ -936,7 +939,7 @@ function renderSentry() {
   box.innerHTML = (SE.error ? `<div class="err" style="margin-bottom:8px">${esc(SE.error)}</div>` : '')
     + ([...groups.entries()].map(([id, l]) => {
       const repo = SE.repos[id];
-      return `<div class="sgroup">${esc(l[0].project.slug)}<span>${l.length}</span>${repo ? `<span class="mut">· shown in ${esc(repo.title)}</span>` : ''}</div>`
+      return `<div class="sgroup">${esc(l[0].project.slug)}<span>${l.length}</span>${repo ? `<span class="mut">· ⑂ ${esc(repo.title)}</span>` : ''}</div>`
         + `<div class="slist">${l.map(i => G.row(i, sctx, { project: false })).join('')}</div>`;
     }).join('') || `<div class="icta">${q || SE.proj ? 'No issues match.' : 'No unresolved issues. 🎉'}</div>`);
 }

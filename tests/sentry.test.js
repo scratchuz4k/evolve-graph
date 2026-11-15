@@ -162,9 +162,27 @@ test('pathCandidates tries the path from the root, then with leading folders dro
   assert.deepEqual(sentry.pathCandidates(''), []);
 });
 
-test('guessProject matches the folder or remote name to a project', () => {
-  const list = [{ id: '1', slug: 'cpq-api', name: 'CPQ API' }, { id: '2', slug: 'web', name: 'Storefront' }];
-  assert.equal(sentry.guessProject(['CPQ_API'], list).id, '1');
-  assert.equal(sentry.guessProject(['nope', 'storefront.git'], list).id, '2');
-  assert.equal(sentry.guessProject(['other'], list), null);
+test('framePath drops what JavaScript bundlers put around a path', () => {
+  assert.equal(sentry.framePath('webpack:///./resources/js/app.js'), '/./resources/js/app.js');
+  assert.equal(sentry.framePath('webpack://cpq-web/./src/main.ts'), 'cpq-web//./src/main.ts');
+  assert.equal(sentry.framePath('app:///build/assets/app.js?v=3'), '/build/assets/app.js');
+  assert.equal(sentry.framePath('https://app.acme.io/js/app.js#x'), '/js/app.js');
+  assert.equal(sentry.framePath('~/src/x.js'), 'src/x.js');
+  assert.equal(sentry.framePath('/app/Http/Kernel.php'), '/app/Http/Kernel.php');
+  assert.equal(sentry.pathCandidates('webpack:///./resources/js/app.js')[0], 'resources/js/app.js');
+  assert.deepEqual(sentry.pathCandidates('webpack://cpq-web/./src/main.ts').slice(0, 2), ['cpq-web/src/main.ts', 'src/main.ts']);
+});
+
+test('guessRepo: same name first, else the repository whose name starts the project', () => {
+  const repos = [
+    { path: 'D:\\cpq', names: ['cpq', 'cpq'] },
+    { path: 'D:\\cpq-api', names: ['cpq-api', ''] },
+    { path: 'D:\\shop', names: ['shop', 'Storefront.git'] },
+  ];
+  assert.equal(sentry.guessRepo({ slug: 'cpq-api', name: 'CPQ API' }, repos).path, 'D:\\cpq-api');
+  assert.equal(sentry.guessRepo({ slug: 'cpq-web', name: 'CPQ Web' }, repos).path, 'D:\\cpq'); // backend + frontend in one repo
+  assert.equal(sentry.guessRepo({ slug: 'cpq_frontend', name: '' }, repos).path, 'D:\\cpq');
+  assert.equal(sentry.guessRepo({ slug: 'web', name: 'Storefront' }, repos).path, 'D:\\shop'); // by its remote
+  assert.equal(sentry.guessRepo({ slug: 'billing', name: 'Billing' }, repos), null);
+  assert.equal(sentry.guessRepo({ slug: 'cpqx', name: '' }, repos), null); // a prefix only counts up to a "-"
 });

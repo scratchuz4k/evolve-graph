@@ -234,6 +234,17 @@ async function setStatus(creds, id, action, fetchImpl) {
 }
 
 /**
+ * A frame's path without what JavaScript bundlers put around it: webpack:///./resources/js/app.js,
+ * webpack://cpq-web/./src/x.js, app:///build/assets/app.js, https://host/js/app.js?v=3, ~/src/x.js.
+ */
+function framePath(p) {
+  let s = String(p || '').replace(/\\/g, '/').replace(/[?#].*$/, '');
+  const m = /^([a-z][\w+.-]*):\/\/([^/]*)(\/.*)?$/i.exec(s);
+  if (m) s = /^https?$/i.test(m[1]) ? m[3] || '' : (m[2] ? m[2] + '/' : '') + (m[3] || '');
+  return s.replace(/^~\//, '');
+}
+
+/**
  * Where a stack frame's file may be in the repository, best guess first. Laravel's SDK usually
  * reports paths from the project root ("/app/Http/Kernel.php"); a full server path
  * ("/var/www/html/app/Http/Kernel.php") is tried with leading folders dropped one by one.
@@ -241,7 +252,7 @@ async function setStatus(creds, id, action, fetchImpl) {
 function pathCandidates(file, abs) {
   const out = [];
   for (const p of [file, abs]) {
-    const parts = String(p || '').replace(/\\/g, '/').split('/').filter(x => x && x !== '.');
+    const parts = framePath(p).split('/').filter(x => x && x !== '.');
     if (/^[a-z]:$/i.test(parts[0] || '')) parts.shift(); // C:/…
     if (!parts.length || parts.some(x => x === '..')) continue;
     for (let k = 0; k < parts.length && k < 8; k++) {
@@ -252,18 +263,25 @@ function pathCandidates(file, abs) {
   return out.slice(0, 12);
 }
 
-/** A project named like the repository (its folder or its remote), or null. */
-function guessProject(names, list) {
+/**
+ * The repository a project's code is probably in, or null. repos = [{path, names: [folder, remote]}].
+ * Same name first (cpq-api → cpq-api); else the repository whose name starts the project's
+ * (cpq-api and cpq-web → cpq), the longest such name winning.
+ */
+function guessRepo(project, repos) {
   const norm = s => String(s || '').toLowerCase().replace(/\.git$/, '').replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '');
-  const want = [...new Set((names || []).map(norm).filter(Boolean))];
-  for (const n of want) {
-    const p = (list || []).find(x => norm(x.slug) === n) || (list || []).find(x => norm(x.name) === n);
-    if (p) return p;
+  const want = [...new Set([project.slug, project.name].map(norm).filter(Boolean))];
+  const named = (repos || []).map(r => ({ r, names: [...new Set((r.names || []).map(norm).filter(Boolean))] }));
+  const same = named.find(x => x.names.some(n => want.includes(n)));
+  if (same) return same.r;
+  let best = null, len = 0;
+  for (const x of named) {
+    for (const n of x.names) if (n.length > len && want.some(w => w.startsWith(n + '-'))) { best = x.r; len = n.length; }
   }
-  return null;
+  return best;
 }
 
 module.exports = {
   DEFAULT_HOST, normalizeHost, regionFor, nextCursor, call, whoami, projects, issues, issueDetail, setStatus,
-  mapIssue, mapEvent, pathCandidates, guessProject,
+  mapIssue, mapEvent, framePath, pathCandidates, guessRepo,
 };

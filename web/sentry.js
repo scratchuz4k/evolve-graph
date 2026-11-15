@@ -2,19 +2,20 @@
 // the main process holds the Sentry token and makes the calls (desktop/sentry.js). In a browser
 // this module does nothing.
 //
-//   - a pill in the header: how many unresolved issues the repository's project has
+//   - a pill in the header: how many unresolved issues the repository's projects have (one or
+//     several: a backend and a frontend can live in one repository)
 //   - click it: the list in the drawer; click an issue: its stack trace, where each frame found
 //     in this repository opens its file at that line in the editor
 //   - Resolve / Resolve in next release / Ignore / Reopen
-// Which project a repository shows is set in Home → Integrations → Sentry (by default the one
-// named like the repository).
+// Which projects a repository has is set in Home → Integrations → Sentry (by default the ones
+// named like it, or starting with its name).
 
 import './sentry-ui.js'; // GGSentry: the issue list and drawer, shared with Home
 
 const G = globalThis.GGSentry;
 const sapi = window.sentryApi || null;
 const SN = {
-  connected: false, project: null, how: '', issues: [], error: '', at: 0, loading: false,
+  connected: false, projects: [], issues: [], error: '', at: 0, loading: false,
   panel: null, // the issue shown in the drawer: {issue, detail, error}
 };
 let C = null; // hooks into app.js: $, esc, toast, rel, showPanel, drawerBtns
@@ -46,8 +47,8 @@ export async function sentryRefresh(fresh) {
     const r = await sapi.issues(fresh);
     SN.at = Date.now();
     if (!r) return;
-    if (r.notConnected) Object.assign(SN, { connected: false, project: null, issues: [], error: '' });
-    else if (r.ok) Object.assign(SN, { connected: true, project: r.project, how: r.how, issues: r.issues || [], error: '' });
+    if (r.notConnected) Object.assign(SN, { connected: false, projects: [], issues: [], error: '' });
+    else if (r.ok) Object.assign(SN, { connected: true, projects: r.projects || [], issues: r.issues || [], error: '' });
     else SN.error = r.error || 'Could not load the issues.'; // offline, rate limit: keep what we had
   } catch { /* main process without these handlers: an older app */ } finally { SN.loading = false; }
   paint();
@@ -56,12 +57,12 @@ export async function sentryRefresh(fresh) {
 function paint() {
   const pill = C.$('#spill');
   if (pill) {
-    pill.hidden = !SN.connected || !SN.project;
+    pill.hidden = !SN.connected || !SN.projects.length;
     if (!pill.hidden) {
       const n = SN.issues.length, hot = SN.issues.filter(i => ['new', 'regressed', 'escalating'].includes(i.substatus)).length;
       pill.classList.toggle('zero', !n);
       pill.innerHTML = `${G.ICON}<b>${n >= 100 ? '100+' : n}</b><span>${n === 1 ? 'issue' : 'issues'}</span>`;
-      pill.title = `Sentry: ${n} unresolved in ${SN.project.slug}${hot ? ` (${hot} new or regressed)` : ''}${SN.error ? '\n' + SN.error : ''}\nClick for the list`;
+      pill.title = `Sentry: ${n} unresolved in ${SN.projects.map(p => p.slug).join(', ')}${hot ? ` (${hot} new or regressed)` : ''}${SN.error ? '\n' + SN.error : ''}\nClick for the list`;
     }
   }
   const list = C.$('#detail .spanel[data-view="list"]');
@@ -71,14 +72,18 @@ function paint() {
 // ------------------------------------------------------------------ the drawer: list, then one issue
 
 function listHtml() {
-  const esc = C.esc, p = SN.project;
+  const esc = C.esc, ps = SN.projects;
   const reload = '<button class="ib" data-sreload="list" title="Reload from Sentry">↻</button>';
-  return `<div class="spanel" data-view="list"><div class="dhead"><span class="dkind">Sentry</span><b>${esc(p ? p.slug : '')}</b>${tools(reload)}</div><div class="tbody">`
+  // one list per project when the repository has several (backend, frontend…)
+  const lists = ps.map(p => [p, SN.issues.filter(i => i.project.id === p.id)]);
+  return `<div class="spanel" data-view="list"><div class="dhead"><span class="dkind">Sentry</span><b>${esc(ps.map(p => p.slug).join(' · '))}</b>${tools(reload)}</div><div class="tbody">`
     + (SN.error ? `<div class="err">${esc(SN.error)}</div>` : '')
-    + (!p ? '<div class="snone">No Sentry project for this repository (Home → Integrations → Sentry).</div>'
-      : SN.issues.length ? `<div class="slist">${SN.issues.map(i => G.row(i, ctx(), { project: false })).join('')}</div>`
-        : '<div class="snone">No unresolved issues. 🎉</div>')
-    + (p && SN.how === 'guess' ? `<div class="mut" style="font-size:12px">Project <b>${esc(p.slug)}</b> was picked by its name. Change it in Home → Integrations → Sentry.</div>` : '')
+    + (!ps.length ? '<div class="snone">No Sentry project for this repository (Home → Integrations → Sentry).</div>'
+      : !SN.issues.length ? '<div class="snone">No unresolved issues. 🎉</div>'
+        : ps.length === 1 ? `<div class="slist">${SN.issues.map(i => G.row(i, ctx(), { project: false })).join('')}</div>`
+          : lists.map(([p, l]) => `<div class="sgroup">${esc(p.slug)}<span>${l.length}</span></div>`
+            + (l.length ? `<div class="slist">${l.map(i => G.row(i, ctx(), { project: false })).join('')}</div>` : '<div class="snone">No unresolved issues.</div>')).join(''))
+    + (ps.length ? '<div class="mut" style="font-size:12px">Which projects show here: Home → Integrations → Sentry.</div>' : '')
     + '</div></div>';
 }
 function openList() {

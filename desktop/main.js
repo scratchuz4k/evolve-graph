@@ -1104,9 +1104,10 @@ ipcMain.handle('jira:repo:afterPush', (e, branch) => repoJira(e, async creds => 
 
 /*
  * state.integrations.sentry = {host, token (encrypted by the OS), name, email, orgs: [{slug, name, region}], org}
- * state.sentryPrefs = {byRepo: {"<repo path, lower case>": {id, slug, name} | {off: true}}}: the project
- *   whose issues a repository shows. Nothing saved: the project named like its folder or its remote.
- * Home shows every unresolved issue of the organization; a repository view, its project's.
+ * state.sentryPrefs = {repoByProject: {"<project id>": "<Home repo path>" | "off"}}: the repository
+ *   each Sentry project's code lives in. Several projects can share one (a backend and a frontend).
+ *   Nothing saved for a project: the Home repository named like it (cpq-api, cpq-web → cpq).
+ * Home shows every unresolved issue of the organization; a repository view, its projects'.
  */
 function sentryOrg() {
   const s = state.integrations.sentry;
@@ -1119,7 +1120,7 @@ function sentryCreds() {
 }
 function sentryPrefs() {
   const p = state.sentryPrefs || {};
-  return { byRepo: p.byRepo && typeof p.byRepo === 'object' ? p.byRepo : {} };
+  return { repoByProject: p.repoByProject && typeof p.repoByProject === 'object' ? p.repoByProject : {} };
 }
 function sentryStatus() {
   const s = state.integrations.sentry;
@@ -1129,7 +1130,7 @@ function sentryStatus() {
 }
 // projects are cached 5 minutes; issue lists and issues a minute (↻ reloads)
 let sentryProjectCache = null;              // {at, org, list}
-const sentryListCache = new Map();          // org + project id ("*" = all) -> {at, list}
+const sentryListCache = new Map();          // org + project ids ("*" = all) -> {at, list}
 const sentryDetailCache = new Map();        // org + issue id -> {at, issue}
 const remoteUrls = new Map();               // repo path (lower case) -> {at, url}: its remote, from Home's status or asked
 function sentryForget() { sentryProjectCache = null; sentryListCache.clear(); sentryDetailCache.clear(); }
@@ -1141,37 +1142,36 @@ async function sentryProjects(creds, fresh) {
   sentryProjectCache = { at: Date.now(), org: creds.org, list };
   return list;
 }
-async function remoteUrlOf(repo) {
-  const k = repo.toLowerCase(), c = remoteUrls.get(k);
-  if (c && Date.now() - c.at < 600000) return c.url;
-  const [s] = await runStatus([repo]).catch(() => []);
-  const url = s && s.ok ? s.remote || '' : '';
-  remoteUrls.set(k, { at: Date.now(), url });
-  return url;
-}
 const remoteName = url => (/([^/:\\]+?)(?:\.git)?\/*$/.exec(String(url || '')) || [])[1] || '';
-/**
- * The project a repository shows: {project, how}: how = 'set' (chosen in Integrations), 'guess'
- * (named like the repository), 'off' (turned off for it) or 'none' (no project matches).
- * `known` = the remote URL when the caller has it (no git run then).
- */
-async function sentryProjectFor(creds, repo, known) {
-  const m = sentryPrefs().byRepo[repo.toLowerCase()];
-  if (m && m.off) return { project: null, how: 'off' };
-  const list = await sentryProjects(creds);
-  if (m && m.id) { const p = list.find(x => x.id === m.id); if (p) return { project: p, how: 'set' }; }
-  const url = known !== undefined ? known : await remoteUrlOf(repo);
-  const p = sentry.guessProject([path.basename(repo), remoteName(url)], list);
-  return p ? { project: p, how: 'guess' } : { project: null, how: 'none' };
+/** Home's repositories with the names a project may be named after: its folder and its remote (when known). */
+function sentryHomeRepos() {
+  return state.workspace.map(p => {
+    const c = remoteUrls.get(p.toLowerCase());
+    return { path: p, title: path.basename(p), names: [path.basename(p), remoteName(c && c.url)] };
+  });
 }
-/** Home's repositories and their projects: [{path, title, how, project}] (only remotes already known). */
-async function sentryRepoList(creds) {
-  const out = [];
-  for (const p of state.workspace) {
-    const c = remoteUrls.get(p.toLowerCase()), r = await sentryProjectFor(creds, p, c ? c.url : '');
-    out.push({ path: p, title: path.basename(p), how: r.how, project: r.project ? r.project.id : null });
+/**
+ * Every project and the repository its code is in: [{project, repo (path | null), how}].
+ * how = 'set' (chosen in Integrations), 'guess' (named like the repository), 'off', 'none'.
+ */
+async function sentryProjectRepos(creds, fresh) {
+  const list = await sentryProjects(creds, fresh), map = sentryPrefs().repoByProject, repos = sentryHomeRepos();
+  return list.map(project => {
+    const m = map[project.id];
+    if (m === 'off') return { project, repo: null, how: 'off' };
+    if (typeof m === 'string' && inWorkspace(m)) return { project, repo: state.workspace.find(x => samePath(x, m)), how: 'set' };
+    const r = sentry.guessRepo(project, repos);
+    return r ? { project, repo: r.path, how: 'guess' } : { project, repo: null, how: 'none' };
+  });
+}
+/** The repository view's projects. Asks git for its remote once (10 minutes) when Home hasn't. */
+async function sentryProjectsOf(creds, repo) {
+  const k = repo.toLowerCase(), c = remoteUrls.get(k);
+  if (!c || Date.now() - c.at > 600000) {
+    const [s] = await runStatus([repo]).catch(() => []);
+    remoteUrls.set(k, { at: Date.now(), url: s && s.ok ? s.remote || '' : '' });
   }
-  return out;
+  return (await sentryProjectRepos(creds)).filter(x => x.repo && samePath(x.repo, repo));
 }
 /** Each frame's file in the repository (frame.rel), when it is there: what "open in editor" opens. */
 function sentryLocateFrames(repo, issue) {
@@ -1189,6 +1189,13 @@ function sentryLocateFrames(repo, issue) {
     }),
   }));
   return { ...issue, event: { ...issue.event, exceptions } };
+}
+async function sentryIssues(creds, projectIds, fresh) {
+  const k = creds.org + ' ' + (projectIds ? projectIds.slice().sort().join(',') : '*'), c = sentryListCache.get(k);
+  if (!fresh && c && Date.now() - c.at < 60000) return c.list;
+  const list = await sentry.issues(creds, projectIds ? { projectIds } : {});
+  sentryListCache.set(k, { at: Date.now(), list });
+  return list;
 }
 /** Home and repository views: fn(creds, repoView | null). */
 const anySentry = (e, fn) => {
@@ -1210,7 +1217,7 @@ ipcMain.handle('int:sentry:connect', async (e, { host, token } = {}) => {
     if (!safeStorage.isEncryptionAvailable()) throw new Error("Windows can't encrypt the token here, so it won't be saved.");
     const old = state.integrations.sentry;
     const org = old && old.host === host && me.orgs.some(o => o.slug === old.org) ? old.org : me.orgs[0].slug;
-    if (!old || old.host !== host || old.org !== org) state.sentryPrefs = { byRepo: {} }; // projects belong to an organization
+    if (!old || old.host !== host || old.org !== org) state.sentryPrefs = { repoByProject: {} }; // projects belong to an organization
     state.integrations.sentry = { host, token: safeStorage.encryptString(token).toString('base64'), name: me.name, email: me.email, orgs: me.orgs, org };
     sentryForget();
     saveState();
@@ -1228,51 +1235,43 @@ ipcMain.handle('int:sentry:org', (e, slug) => {
   if (!homeOf(e)) return null;
   const s = state.integrations.sentry;
   if (!s || !(s.orgs || []).some(o => o.slug === slug)) return { ok: false, error: 'Unknown organization.' };
-  if (s.org !== slug) { s.org = slug; state.sentryPrefs = { byRepo: {} }; sentryForget(); saveState(); }
+  if (s.org !== slug) { s.org = slug; state.sentryPrefs = { repoByProject: {} }; sentryForget(); saveState(); }
   return { ok: true, status: integrationsStatus() };
 });
-/** Integrations → Sentry: the organization's projects, and each Home repository's. */
-ipcMain.handle('int:sentry:repos', (e, fresh) => (homeOf(e) ? anySentry(e, async creds => ({
-  ok: true, projects: await sentryProjects(creds, fresh), repos: await sentryRepoList(creds),
+/** Integrations → Sentry: every project and its repository, and Home's repositories to pick from. */
+ipcMain.handle('int:sentry:projects', (e, fresh) => (homeOf(e) ? anySentry(e, async creds => ({
+  ok: true,
+  projects: (await sentryProjectRepos(creds, fresh)).map(x => ({ ...x.project, repo: x.repo, how: x.how })),
+  repos: state.workspace.map(p => ({ path: p, title: path.basename(p) })),
 })) : null));
-/** choice: 'auto' (the project named like it), 'off', or a project id. */
-ipcMain.handle('int:sentry:map', async (e, repo, choice) => {
-  if (!homeOf(e) || !inWorkspace(repo)) return null;
-  const creds = sentryCreds();
-  if (!creds) return { ok: false, notConnected: true };
-  const p = sentryPrefs(), k = repo.toLowerCase();
-  if (choice === 'auto') delete p.byRepo[k];
-  else if (choice === 'off') p.byRepo[k] = { off: true };
-  else {
-    let list;
-    try { list = await sentryProjects(creds); } catch (err) { return { ok: false, error: err.message }; }
-    const pr = list.find(x => x.id === choice);
-    if (!pr) return { ok: false, error: 'Unknown project.' };
-    p.byRepo[k] = { id: pr.id, slug: pr.slug, name: pr.name };
-  }
+/** choice: 'auto' (the repository named like it), 'off', or a Home repository's path. */
+ipcMain.handle('int:sentry:map', (e, projectId, choice) => {
+  if (!homeOf(e)) return null;
+  if (!SENTRY_ID.test(String(projectId))) return { ok: false, error: 'Not a Sentry project.' };
+  const p = sentryPrefs(), k = String(projectId);
+  if (choice === 'auto') delete p.repoByProject[k];
+  else if (choice === 'off') p.repoByProject[k] = 'off';
+  else if (inWorkspace(choice)) p.repoByProject[k] = state.workspace.find(x => samePath(x, choice));
+  else return { ok: false, error: 'Not a Home repository.' };
   state.sentryPrefs = p;
   saveState();
   return { ok: true };
 });
-/** Home's Sentry view: the organization's unresolved issues, and which repository shows each project. */
+/** Home's Sentry view: the organization's unresolved issues, and the repository of each project. */
 ipcMain.handle('sentry:issues', (e, fresh) => (homeOf(e) ? anySentry(e, async creds => {
-  const k = creds.org + ' *', c = sentryListCache.get(k);
-  let list = !fresh && c && Date.now() - c.at < 60000 ? c.list : null;
-  if (!list) { list = await sentry.issues(creds, {}); sentryListCache.set(k, { at: Date.now(), list }); }
+  const [list, pr] = await Promise.all([sentryIssues(creds, null, fresh), sentryProjectRepos(creds)]);
   const repos = {};
-  for (const r of await sentryRepoList(creds)) if (r.project && !repos[r.project]) repos[r.project] = { path: r.path, title: r.title };
+  for (const x of pr) if (x.repo) repos[x.project.id] = { path: x.repo, title: path.basename(x.repo) };
   return { ok: true, issues: list, org: creds.org, host: creds.host, repos };
 }) : null));
-/** A repository view: its project's unresolved issues. */
+/** A repository view: the unresolved issues of its projects (one or several: backend, frontend…). */
 ipcMain.handle('sentry:repo:issues', (e, fresh) => (senderRepo(e) ? anySentry(e, async (creds, R) => {
-  const { project, how } = await sentryProjectFor(creds, R.repo);
-  if (!project) return { ok: true, project: null, how, issues: [] };
-  const k = creds.org + ' ' + project.id, c = sentryListCache.get(k);
-  let list = !fresh && c && Date.now() - c.at < 60000 ? c.list : null;
-  if (!list) { list = await sentry.issues(creds, { projectIds: [project.id] }); sentryListCache.set(k, { at: Date.now(), list }); }
-  return { ok: true, project, how, issues: list, org: creds.org };
+  const projects = (await sentryProjectsOf(creds, R.repo)).map(x => x.project);
+  if (!projects.length) return { ok: true, projects: [], issues: [] };
+  const list = await sentryIssues(creds, projects.map(p => p.id), fresh);
+  return { ok: true, projects, issues: list, org: creds.org };
 }) : null));
-/** The issue drawer: issue + latest event, with frames found in the repository (the view's, or the project's on Home). */
+/** The issue drawer: issue + latest event, with frames found in its project's repository. */
 ipcMain.handle('sentry:issue', (e, id, fresh) => anySentry(e, async (creds, R) => {
   id = String(id);
   if (!SENTRY_ID.test(id)) return { ok: false, error: 'Not a Sentry issue.' };
@@ -1281,8 +1280,8 @@ ipcMain.handle('sentry:issue', (e, id, fresh) => anySentry(e, async (creds, R) =
   if (!issue) { issue = await sentry.issueDetail(creds, id); sentryDetailCache.set(k, { at: Date.now(), issue }); }
   let repo = R ? R.repo : null;
   if (!repo) {
-    const m = (await sentryRepoList(creds)).find(r => r.project && r.project === issue.project.id);
-    repo = m ? m.path : null;
+    const m = (await sentryProjectRepos(creds)).find(x => x.project.id === issue.project.id);
+    repo = m ? m.repo : null;
   }
   return { ok: true, issue: repo ? sentryLocateFrames(repo, issue) : issue, repo: R ? null : repo, repoTitle: repo ? path.basename(repo) : '' };
 }));

@@ -263,9 +263,11 @@ npm run shortcut     # adds "evolve-graph" to the Start menu (remove: scripts\in
 - **Sentry** tab (sentry.io, or a self-hosted Sentry's address): a personal token (Settings →
   Account → API → Personal Tokens) with `org:read`, `project:read`, `event:read` and
   `event:write` (resolve / ignore). Stored encrypted like the others. With several organizations,
-  pick one. **Repositories and their projects**: each Home repository shows one Sentry project;
-  **Auto** (default) picks the project named like the repository's folder or remote, or choose
-  one, or **None**. sentry.io's regions (us / de) are followed; the token only goes to
+  pick one. **Projects and their repositories**: each Sentry project points to the Home
+  repository its code is in, and several can point to the same one (a Laravel backend and its
+  frontend). **Auto** (default) picks the repository named like the project (folder or remote
+  name), else the one whose name starts the project's (`cpq-api`, `cpq-web` → `cpq`); or
+  choose one, or **None**. sentry.io's regions (us / de) are followed; the token only goes to
   `*.sentry.io` or the address you entered.
 - **Sentry view**: the organization's unresolved issues (most recently seen first, up to 100),
   grouped by project, with a project picker and filter: level, type and message, culprit,
@@ -274,12 +276,15 @@ npm run shortcut     # adds "evolve-graph" to the Start menu (remove: scripts\in
   Ignore (or Reopen), the latest event's stack trace (newest frame first; your app's frames with
   their code and the line that failed; runs of library frames folded), chained exceptions,
   request, breadcrumbs and tags. A frame whose file is in the project's repository opens there in
-  your editor (Laravel's paths like `/app/Http/…`, or full server paths with leading folders
-  dropped). Lists and issues are cached a minute (↻ reloads).
-- **In a repository** (with Sentry connected and a project for it): a pill in the header with
-  the number of unresolved issues (checked at most once a minute, and every two minutes while
-  shown). Click it for the list in the drawer, then an issue: the same drawer as Home's, with
-  frames opening from this repository.
+  your editor (Laravel's paths like `/app/Http/…`, full server paths with leading folders
+  dropped, and bundler paths like `webpack:///./resources/js/app.js` or `app:///…`; frontend
+  frames point to source files only when sourcemaps are uploaded to Sentry). Lists and issues
+  are cached a minute (↻ reloads).
+- **In a repository** (with Sentry connected and projects pointing to it): a pill in the header
+  with the number of unresolved issues of all its projects (checked at most once a minute, and
+  every two minutes while shown). Click it for the list in the drawer (one list per project when
+  there are several), then an issue: the same drawer as Home's, with frames opening from this
+  repository.
 - **GitHub view**: your GitHub repositories, split into **On Home** (matched by the origin URL of
   your Home repositories: **Open**) and **Not cloned** (**Clone…** opens Clone with it picked).
   Above them **My pull requests** (open, yours) and **Review requested** (open, waiting for
