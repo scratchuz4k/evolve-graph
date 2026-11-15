@@ -107,11 +107,11 @@ module.exports = function setupOpen(deps) {
       exists: list.map(rel => { try { return !!where && exists(open.target(where, R.repo, rel).win); } catch { return false; } }),
     };
   });
-  // from Home: one of its repositories
-  ipcMain.handle('open:home', async (e, p, what) => {
+  // from Home: one of its repositories, or a file in it (a Sentry stack frame)
+  ipcMain.handle('open:home', async (e, p, what, rel, line) => {
     const W = deps.homeOf(e);
     if (!W || !deps.inWorkspace(p)) return null;
-    return report(W.win, await openIn(p, what, null, null));
+    return report(W.win, await openIn(p, what, typeof rel === 'string' ? rel : null, typeof rel === 'string' ? line : null));
   });
 
   async function fromMenu(win, what) {

@@ -1,0 +1,104 @@
+/* Sentry issues (web/sentry-ui.js): Home's Sentry view and drawer, and the repository view's drawer */
+.sdot { display: inline-block; width: 9px; height: 9px; border-radius: 50%; flex: none; background: var(--del) }
+.sdot.fatal { background: var(--del); box-shadow: 0 0 0 2px color-mix(in srgb, var(--del) 35%, transparent) }
+.sdot.warning { background: var(--warn, #e2b340) }
+.sdot.info { background: var(--acc) }
+.sdot.debug { background: var(--mut) }
+.sbadge { display: inline-block; padding: 0 6px; border-radius: 4px; font: 700 10px/1.6 system-ui, -apple-system, "Segoe UI", sans-serif; text-transform: uppercase; letter-spacing: .03em; white-space: nowrap; background: var(--btn); color: var(--mut) }
+.sbadge.new { background: color-mix(in srgb, var(--acc) 22%, transparent); color: var(--acc) }
+.sbadge.regressed, .sbadge.escalating { background: color-mix(in srgb, var(--del) 20%, transparent); color: var(--del) }
+.sbadge.unhandled { background: color-mix(in srgb, var(--warn, #e2b340) 20%, transparent); color: var(--warn, #e2b340) }
+
+/* a list of issues */
+.slist { display: flex; flex-direction: column; border: 1px solid var(--line); border-radius: 8px; overflow: hidden; background: var(--panel) }
+.srow { display: flex; align-items: flex-start; gap: 10px; padding: 9px 12px; border-top: 1px solid var(--line); cursor: pointer; min-width: 0 }
+.srow:first-child { border-top: 0 }
+.srow:hover, .srow:focus-visible { background: var(--hov); outline: none }
+.srow > .sdot { margin-top: 5px }
+.smain { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 2px }
+.stitle { display: flex; align-items: baseline; gap: 8px; min-width: 0; white-space: nowrap }
+.stitle b { font-weight: 600; flex: none; max-width: 60% ; overflow: hidden; text-overflow: ellipsis }
+.sval { color: var(--fg); opacity: .85; overflow: hidden; text-overflow: ellipsis; min-width: 0 }
+.stitle .sbadge { flex: none }
+.ssub { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 12px }
+.sculprit { font: 12px ui-monospace, "Cascadia Code", Consolas, monospace; color: var(--mut) }
+.smeta { display: flex; flex-wrap: wrap; gap: 2px 12px; font-size: 11.5px; color: var(--mut) }
+.sshort { font: 600 11.5px ui-monospace, "Cascadia Code", Consolas, monospace; color: var(--acc) }
+.srepo { color: var(--fg); opacity: .8 }
+.snums { flex: none; display: flex; flex-direction: column; align-items: flex-end; gap: 2px; font-size: 11.5px; color: var(--mut); white-space: nowrap }
+.snums b { color: var(--fg); font-weight: 600 }
+.sspark { width: 96px; height: 16px; fill: color-mix(in srgb, var(--del) 70%, transparent) }
+.sgroup { display: flex; align-items: center; gap: 8px; margin: 14px 0 6px; font-size: 11px; text-transform: uppercase; letter-spacing: .06em; color: var(--mut) }
+.sgroup:first-child { margin-top: 0 }
+.sgroup span { color: var(--fg); opacity: .7 }
+.snone { padding: 18px; color: var(--mut); text-align: center }
+
+/* the issue drawer */
+.stoph { display: flex; align-items: center; gap: 8px; font-size: 12px }
+.sstat { font-weight: 600 }
+.sstat.resolved { color: var(--add) }
+.sstat.ignored { color: var(--mut) }
+.sexv { font-size: 13px; line-height: 1.45; overflow-wrap: anywhere; color: var(--fg) }
+.sexv.big { font-size: 14px; margin-top: -6px }
+.sacts { display: flex; flex-wrap: wrap; gap: 6px }
+.sev { text-transform: none; letter-spacing: 0; font-size: 11px; margin-left: 4px }
+.sexc { display: flex; flex-direction: column; gap: 6px }
+.sexh { display: flex; align-items: center; gap: 8px }
+.sexh b { font: 600 13px ui-monospace, "Cascadia Code", Consolas, monospace }
+.scaused { font-size: 11px; text-transform: uppercase; letter-spacing: .06em; color: var(--mut); margin-top: 4px }
+.sframes { display: flex; flex-direction: column; border: 1px solid var(--line); border-radius: 6px; overflow: hidden }
+.sframe { border-top: 1px solid var(--line); background: var(--bg) }
+.sframe:first-child, .slib:first-child > .sframe:first-of-type { border-top: 0 }
+.sframe.app { background: var(--panel) }
+.sfl { display: flex; flex-wrap: wrap; align-items: baseline; gap: 2px 8px; padding: 5px 10px; font: 12px ui-monospace, "Cascadia Code", Consolas, monospace; min-width: 0; overflow-wrap: anywhere }
+.sframe:not(.app) .sfl { color: var(--mut) }
+.sfile { color: inherit }
+.sframe.app .sfile { color: var(--fg); font-weight: 600 }
+.sln { color: var(--mut) }
+.sfn { color: var(--mut) }
+a.sopen { color: inherit; text-decoration: none; border-bottom: 1px dashed var(--acc) }
+a.sopen:hover .sfile { color: var(--acc) }
+.sctx { margin: 0; padding: 4px 0; overflow: auto; font: 12px/1.5 ui-monospace, "Cascadia Code", Consolas, monospace; border-top: 1px solid var(--line); background: var(--bg); white-space: pre }
+.sctx > span { display: block; padding-right: 10px }
+.sctx i { display: inline-block; width: 44px; padding-right: 10px; text-align: right; font-style: normal; color: var(--mut); user-select: none }
+.sctx .hot { background: color-mix(in srgb, var(--del) 16%, transparent) }
+.sctx .hot i { color: var(--del) }
+.tsec > .sctx { border: 1px solid var(--line); border-radius: 6px; padding: 8px 10px; white-space: pre-wrap }
+.slib { border-top: 1px solid var(--line) }
+.slib:first-child { border-top: 0 }
+.slib > summary { padding: 4px 10px; font-size: 11.5px; color: var(--mut); cursor: pointer; background: var(--bg) }
+.slib > summary:hover { color: var(--fg) }
+.slib[open] > summary { border-bottom: 1px solid var(--line) }
+.sreq { font: 12px ui-monospace, "Cascadia Code", Consolas, monospace; overflow-wrap: anywhere }
+.sreq a { color: var(--acc) }
+.scr > summary { display: flex; align-items: center; gap: 8px; cursor: pointer; list-style: none }
+.scr > summary::-webkit-details-marker { display: none }
+.scr > summary::before { content: '▸'; color: var(--mut); font-size: 10px }
+.scr[open] > summary::before { content: '▾' }
+.scrumbs { border-collapse: collapse; font-size: 12px; width: 100% }
+.scrumbs td { padding: 3px 8px 3px 0; vertical-align: top; overflow-wrap: anywhere }
+.scrumbs td:first-child { white-space: nowrap; font: 11.5px ui-monospace, Consolas, monospace }
+.scat { font: 600 11px ui-monospace, Consolas, monospace; white-space: nowrap }
+.stags { display: flex; flex-wrap: wrap; gap: 6px }
+.stag { display: inline-flex; max-width: 100%; border: 1px solid var(--line); border-radius: 4px; font-size: 11.5px; overflow: hidden }
+.stag i { font-style: normal; padding: 1px 6px; background: var(--btn); color: var(--mut); white-space: nowrap }
+.stag { padding-right: 6px; gap: 6px; align-items: center; overflow-wrap: anywhere }
+
+/* Home → Integrations → Sentry: each repository's project */
+.semap { width: 100%; border-collapse: collapse; margin-top: 6px }
+.semap td { padding: 3px 0; vertical-align: middle }
+.semap td:first-child { padding-right: 12px; white-space: nowrap; color: var(--fg); max-width: 200px; overflow: hidden; text-overflow: ellipsis }
+.semap select { width: 100%; max-width: none }
+
+/* repository view: the header pill (web/sentry.js) */
+.spill { display: inline-flex; align-items: center; gap: 6px; height: 26px; padding: 0 9px; background: none; border: 1px solid var(--line); border-radius: 13px; color: var(--fg); font: inherit; font-size: 12px; cursor: pointer; white-space: nowrap }
+.spill[hidden] { display: none }
+.spill:hover { border-color: var(--acc) }
+.spill .ic { width: 14px; height: 14px; color: var(--del) }
+.spill.zero .ic { color: var(--add) }
+.spill b { font-weight: 600 }
+.spanel .dhead { gap: 8px; border-bottom: 1px solid var(--line) }
+.spanel .tbody { padding: 14px 16px; display: flex; flex-direction: column; gap: 14px }
+.spanel .slist { border-radius: 6px }
+.spanel .srow .snums .sspark { width: 72px }
+.sback { font-size: 12px }

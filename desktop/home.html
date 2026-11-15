@@ -4,6 +4,7 @@
 <meta charset="utf-8">
 <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src file:; style-src 'unsafe-inline' file:; img-src file:">
 <link rel="stylesheet" href="../web/ticket.css"><!-- the ticket drawer, shared with repository views -->
+<link rel="stylesheet" href="../web/sentry.css"><!-- Sentry issues, shared with repository views -->
 <title>evolve-graph</title>
 <style>
   :root {
@@ -320,9 +321,10 @@
   <nav id="views">
     <h1 class="brand"><img src="../web/icon.svg" alt="" width="22" height="22"><span>evolve-graph</span></h1>
     <button data-view="repos"><svg viewBox="0 0 16 16"><path d="M2 7.5 8 2.5l6 5M3.5 6.5V13.5h3.5v-4h2v4h3.5V6.5" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round"/></svg><span>Home</span><small id="nRepos"></small></button>
-    <div class="vsep">Integrations<button class="vset" id="intSide" title="Add or manage integrations: GitHub, Jira"><svg viewBox="0 0 16 16"><path d="M8 3v10M3 8h10" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/></svg></button></div>
+    <div class="vsep">Integrations<button class="vset" id="intSide" title="Add or manage integrations: GitHub, Jira, Sentry"><svg viewBox="0 0 16 16"><path d="M8 3v10M3 8h10" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/></svg></button></div>
     <button data-view="jira"><svg viewBox="0 0 16 16"><path d="M8 1.8 14.2 8 8 14.2 1.8 8zM8 5.2 10.8 8 8 10.8 5.2 8z" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linejoin="round"/></svg><span>Jira</span><small id="nJira"></small></button>
     <button data-view="github"><svg viewBox="0 0 16 16"><path d="M6 13.5c-3 .9-3-1.5-4.2-1.8M10 15v-2.3c0-.7.1-1.2-.3-1.6 2-.2 4.1-1 4.1-4.5a3.5 3.5 0 0 0-1-2.4 3.2 3.2 0 0 0-.1-2.4s-.8-.2-2.6 1a9 9 0 0 0-4.6 0C3.7 1.6 2.9 1.8 2.9 1.8a3.2 3.2 0 0 0-.1 2.4 3.5 3.5 0 0 0-1 2.4c0 3.5 2.1 4.3 4.1 4.5-.4.4-.4.9-.3 1.6V15" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round"/></svg><span>GitHub</span><small id="nGithub"></small></button>
+    <button data-view="sentry"><svg viewBox="0 0 16 16"><path d="M8 1.8 14.6 13.5H1.4z" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linejoin="round"/><path d="M8 6.2v3.4" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/><circle cx="8" cy="11.5" r=".9" fill="currentColor"/></svg><span>Sentry</span><small id="nSentry"></small></button>
   </nav>
   <section class="view" id="vRepos">
     <div class="vbar">
@@ -371,6 +373,17 @@
     </div>
     <div class="vbody"><div id="gprs"></div><div id="glist"></div></div>
   </section>
+  <section class="view" id="vSentry" hidden>
+    <div class="vbar">
+      <h2>Unresolved issues <span id="scount"></span></h2>
+      <select id="sproj" title="Project" hidden></select>
+      <span class="mut" id="sorg"></span>
+      <span class="sp"></span>
+      <input id="sfilter" placeholder="Filter issues" autocomplete="off" spellcheck="false" hidden>
+      <button class="btn" id="sreload" title="Reload from Sentry" hidden>↻ Reload</button>
+    </div>
+    <div class="vbody" id="slist"></div>
+  </section>
 </main>
 <div id="bottom">
   <div id="envPanel" hidden role="region" aria-label="Setup checks">
@@ -389,6 +402,7 @@
 <div id="dlg" hidden><div class="dbox" role="dialog" aria-modal="true"></div></div>
 <div id="toast"></div>
 <script src="../web/ticket.js"></script>
+<script src="../web/sentry-ui.js"></script>
 <script src="home.js"></script>
 </body>
 </html>

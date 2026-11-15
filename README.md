@@ -147,7 +147,7 @@ npm run shortcut     # adds "evolve-graph" to the Start menu (remove: scripts\in
 
 **Home**
 - Left: the views. **Home** (your repositories and, with Jira connected, My issues), then one per
-  integration: **Jira** (a board's sprints and backlog) and **GitHub** (your GitHub repositories). The last one shown is remembered; **/** filters
+  integration: **Jira** (a board's sprints and backlog), **GitHub** (your GitHub repositories) and **Sentry** (unresolved errors). The last one shown is remembered; **/** filters
   the view you're on.
 - The **Home** view: a compact card per repository: its branch, ↓ behind / ↑ ahead, changed
   files (or clean), stashes, merge/rebase in progress, conflicts, a failed fetch, and how long
@@ -260,6 +260,31 @@ npm run shortcut     # adds "evolve-graph" to the Start menu (remove: scripts\in
   - **Commit summary**: on such a branch an empty summary starts as `CPQ-571: ` (cursor after
     it). Only once per branch: what you type, or deleting it, is kept. The prefix alone doesn't
     count as a message (Commit stays disabled; Amend still starts from the last message).
+- **Sentry** tab (sentry.io, or a self-hosted Sentry's address): a personal token (Settings →
+  Account → API → Personal Tokens) with `org:read`, `project:read`, `event:read` and
+  `event:write` (resolve / ignore). Stored encrypted like the others. With several organizations,
+  pick one. **Projects and their repositories**: each Sentry project points to the Home
+  repository its code is in, and several can point to the same one (a Laravel backend and its
+  frontend). **Auto** (default) picks the repository named like the project (folder or remote
+  name), else the one whose name starts the project's (`cpq-api`, `cpq-web` → `cpq`); or
+  choose one, or **None**. sentry.io's regions (us / de) are followed; the token only goes to
+  `*.sentry.io` or the address you entered.
+- **Sentry view**: the organization's unresolved issues (most recently seen first, up to 100),
+  grouped by project, with a project picker and filter: level, type and message, culprit,
+  New / Regressed / Escalating / Unhandled, last and first seen, events in the last 24 hours
+  (bars), events and users. Click one for the **issue drawer**: Resolve, Resolve in next release,
+  Ignore (or Reopen), the latest event's stack trace (newest frame first; your app's frames with
+  their code and the line that failed; runs of library frames folded), chained exceptions,
+  request, breadcrumbs and tags. A frame whose file is in the project's repository opens there in
+  your editor (Laravel's paths like `/app/Http/…`, full server paths with leading folders
+  dropped, and bundler paths like `webpack:///./resources/js/app.js` or `app:///…`; frontend
+  frames point to source files only when sourcemaps are uploaded to Sentry). Lists and issues
+  are cached a minute (↻ reloads).
+- **In a repository** (with Sentry connected and projects pointing to it): a pill in the header
+  with the number of unresolved issues of all its projects (checked at most once a minute, and
+  every two minutes while shown). Click it for the list in the drawer (one list per project when
+  there are several), then an issue: the same drawer as Home's, with frames opening from this
+  repository.
 - **GitHub view**: your GitHub repositories, split into **On Home** (matched by the origin URL of
   your Home repositories: **Open**) and **Not cloned** (**Clone…** opens Clone with it picked).
   Above them **My pull requests** (open, yours) and **Review requested** (open, waiting for
@@ -375,6 +400,9 @@ npm run shortcut     # adds "evolve-graph" to the Start menu (remove: scripts\in
   `SMOKE JIRA` checks the Jira tab, the branch name preview, My issues and Start work with
   made-up issues (nothing is sent to Jira and no branch is created); with the fixture it finds
   the CPQ-571 branch that's only on origin and suggests `…-2` for a new one.
+  `SMOKE SENTRY` checks the Sentry tab, the Sentry view and the issue drawer with made-up issues
+  (nothing is sent to Sentry; a message with HTML in it must stay text); `SMOKE SENTRY REPO` that
+  each repository view has its pill.
   With Jira connected and a checked-out branch naming a real issue, `SMOKE JIRA REPO` reports
   the pill, the card and the summary prefill (and `GG_SMOKE_SHOT` saves the
   card, the Move to… menu and the ticket), and `SMOKE JIRA AFTER PUSH` runs the After Push move
@@ -424,6 +452,8 @@ web/layout.js      lane algorithm (pure function, unit tested)
 web/conflict.js    conflict-marker parser for the conflict editor (unit tested)
 web/ci.js          GitHub CI status dots, check list popover and drawer section (desktop app only)
 web/jira.*         Jira in the repository view: issue pill + card + ticket, branch panel, summary prefill, After Push (desktop only)
+web/sentry.js      Sentry in the repository view: unresolved-issues pill, list and issue drawer (desktop only)
+web/sentry-ui.*    a Sentry issue (list row, stack trace, request, breadcrumbs, tags, actions): Home's Sentry view and drawer and the repository view's (Home loads it as ../web/sentry-ui.js)
 web/ticket.*       a Jira ticket (header, details, description, sub-tasks, links, comments, Move to…, HTML sanitizer): Home's ticket drawer and the repository view's (Home loads it as ../web/ticket.*)
 web/diffview.js    diff view table: syntax colours (brackets by depth) and changed words on edited lines (unit tested)
 web/markdown.js    small safe GitHub-flavoured Markdown renderer (pull request description preview; unit tested)
@@ -431,9 +461,10 @@ web/openin.js      desktop only: Open in VS Code / terminal / Explorer buttons a
 web/sw.js          service worker for the browser install (not used in Electron)
 web/manifest.webmanifest, web/icon*.{svg,png}   icon: a seedling growing out of two commits
 desktop/main.js    Electron main: windows, Home, repo views (one server each), status runs, menu
-desktop/preload.js window.gitGraph (all pages), window.pullRequests, window.gitGraphCi and window.jiraApi (repository views) and window.homeApi (Home only) bridges
-desktop/home.*     Home: views (repository cards, Jira issues + Start work, GitHub repositories and pull requests), add / remove / reorder, Integrations, Clone
+desktop/preload.js window.gitGraph (all pages), window.pullRequests, window.gitGraphCi, window.jiraApi and window.sentryApi (repository views) and window.homeApi (Home only) bridges
+desktop/home.*     Home: views (repository cards, Jira issues + Start work, GitHub repositories and pull requests, Sentry issues), add / remove / reorder, Integrations, Clone
 desktop/github.js  GitHub: device-flow sign-in, git's login, who am I, list repositories, pull requests: branch matching, create, search; commit checks (main process only)
+desktop/sentry.js  Sentry: who am I + organizations (regions), projects, unresolved issues, issue + latest event, resolve / ignore, frame paths, project guess (main process only)
 desktop/jira.js    Jira Cloud: who am I, my open issues, boards, tickets, branch names from a template, issue key of a branch, statuses, transitions (main process only)
 desktop/open.js    Open in VS Code / terminal command lines for WSL and Windows repos (pure, unit tested)
 desktop/launch.js  runs them: IPC open:*, the Open menu, editor + terminal settings (main process only)
@@ -441,7 +472,7 @@ desktop/start.*    welcome / loading / error screen
 desktop/build/icon.ico
 desktop/scripts/install-shortcut.ps1
 scripts/make_icons.py   renders PNG + ICO icons (npm run icons)
-tests/             test_server.py (unittest); layout, conflict, github, github-pulls, github-ci, ci-watch, legacy-token, envcheck, jira, open, markdown, diffview .test.js (node:test)
+tests/             test_server.py (unittest); layout, conflict, github, github-pulls, github-ci, ci-watch, legacy-token, envcheck, jira, sentry, open, markdown, diffview .test.js (node:test)
 ```
 
 ## API
