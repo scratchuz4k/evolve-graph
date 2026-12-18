@@ -132,7 +132,13 @@ saved them: copying `state.json` to another PC doesn't carry them over; connect 
 **Build the installer:** `cd desktop`, `npm install`, then `npm run dist`: writes
 `desktop\dist\evolve-graph-setup-<version>.exe` (`npm run dist:dir` builds just the unpacked app
 in `dist\win-unpacked`). `server.py` and `web/` are copied next to the app (in `resources\`).
-Bump `version` in `desktop/package.json` for a new release.
+
+**On GitHub** (`.github/workflows/build.yml`): every push to `main` and every pull request runs the
+tests and builds the installer, kept for 30 days as the run's `evolve-graph-setup` artifact. For a
+release, bump `version` in `desktop/package.json` (`npm version <x.y.z> --no-git-tag-version` in
+`desktop` updates the lockfile too), commit, then push a tag with the same version:
+`git tag v<x.y.z>`, `git push origin v<x.y.z>`. Once the tests pass, the installer is published on
+the repository's Releases page.
 
 ### Run from source
 

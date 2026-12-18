@@ -1,0 +1,93 @@
+# Tests and the Windows installer.
+# - push to main, pull request, or by hand: the installer is kept as an artifact of the run
+# - tag vX.Y.Z (same as "version" in desktop/package.json): also published as a GitHub release
+name: build
+
+on:
+  push:
+    branches: [main]
+    tags: ['v*']
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+# a newer push to the same branch or pull request replaces the run in progress; releases are never cut short
+concurrency:
+  group: build-${{ github.ref }}
+  cancel-in-progress: ${{ github.ref_type != 'tag' }}
+
+jobs:
+  # server.py runs both in WSL and on Windows
+  test-py:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
+        with:
+          python-version: '3.12'
+      - run: python -m unittest discover tests
+
+  test-js:
+    runs-on: windows-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 26
+      - run: npm run test:js
+
+  installer:
+    runs-on: windows-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 26
+          cache: npm
+          cache-dependency-path: desktop/package-lock.json
+      - name: Check that the tag matches the version
+        if: github.ref_type == 'tag'
+        shell: bash
+        run: |
+          version="v$(node -p "require('./desktop/package.json').version")"
+          if [ "$GITHUB_REF_NAME" != "$version" ]; then
+            echo "::error::Tag $GITHUB_REF_NAME, but desktop/package.json says $version"
+            exit 1
+          fi
+      # electron-builder downloads its own copy of Electron: the install script's isn't needed
+      - run: npm ci --ignore-scripts
+        working-directory: desktop
+      - run: npm run dist -- --publish never
+        working-directory: desktop
+      - uses: actions/upload-artifact@v7
+        with:
+          name: evolve-graph-setup
+          path: desktop/dist/evolve-graph-setup-*.exe
+          if-no-files-found: error
+          retention-days: 30
+
+  release:
+    if: github.ref_type == 'tag'
+    needs: [test-py, test-js, installer]
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v8
+        with:
+          name: evolve-graph-setup
+      - name: Publish the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: gh release create "$GITHUB_REF_NAME" evolve-graph-setup-*.exe --verify-tag --generate-notes
