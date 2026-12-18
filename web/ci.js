@@ -4,6 +4,7 @@
 // or for a repository whose remote isn't on GitHub, nothing shows and nothing is asked.
 const api = typeof window !== 'undefined' ? window.gitGraphCi : null; // null outside the desktop app (and in tests)
 const RECENT = 50, TIPS = 60, TICK = 45000;
+const HOT_TICK = 15000, HOT_MOVED = 600000, HOT_NEW = 3600000; // see hotShas
 const LABEL = { failure: 'failing', pending: 'running', success: 'passed', neutral: 'skipped / neutral' };
 const C = {
   data: new Map(), // sha -> {state, counts, checks}
@@ -12,6 +13,8 @@ const C = {
   repo: null, off: !api, error: '', busy: false, again: false, last: 0, deb: 0,
   get: null, // {commitAt(i), detail()} from app.js
   pop: null, popSha: null, pinned: false, hoverT: 0, hideT: 0,
+  remoteAt: null, // remote branch -> its tip at the last ciWatch (null before the first)
+  hot: new Map(), hotT: 0, // sha -> until when (ms) it counts as just pushed
 };
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const $ = q => document.querySelector(q);
@@ -53,6 +56,7 @@ export function ciWatch(refs, commits) {
   for (const c of commits) { if (!c.wip) want.push(c.h); if (want.length >= RECENT) break; }
   const tips = refs.filter(r => r.type === 'branch').map(r => r.target);
   C.want = [...new Set([...want, ...tips.slice(0, TIPS)])];
+  markHot(refs, commits);
   clearTimeout(C.deb);
   C.deb = setTimeout(refresh, 600); // a repository change reloads several times in a row
 }
@@ -62,6 +66,30 @@ export function ciPanel(sha) {
   C.queued.add(sha);
   C.extra = [sha, ...C.extra.filter(x => x !== sha)].slice(0, 20);
   refresh();
+}
+/**
+ * Just-pushed tips: a remote branch that moved since the last reload (for 10 min), or whose tip
+ * was written in the last hour. Their checks are about to appear, so "none yet" is asked again
+ * every 15 s instead of every 2 min (GitHub may not know the commit, or have queued its workflows,
+ * the first time it is asked).
+ */
+function markHot(refs, commits) {
+  const now = Date.now(), at = new Map(), time = new Map(commits.map(c => [c.h, c.t]));
+  for (const r of refs) {
+    if (r.type !== 'remote') continue;
+    at.set(r.name, r.target);
+    const t = (time.get(r.target) || 0) * 1000, moved = C.remoteAt && C.remoteAt.get(r.name) !== r.target;
+    const until = Math.max(moved ? now + HOT_MOVED : 0, t + HOT_NEW, C.hot.get(r.target) || 0);
+    if (until > now) C.hot.set(r.target, until);
+  }
+  C.remoteAt = at;
+  for (const [h, until] of C.hot) if (until <= now) C.hot.delete(h);
+}
+const isHot = h => (C.hot.get(h) || 0) > Date.now();
+/** The asked commits that are hot and still have no checks: ask again soon. */
+function hotWaiting() {
+  const asked = new Set([...C.extra, ...C.want]);
+  return [...C.hot.keys()].filter(h => asked.has(h) && isHot(h) && !(C.data.get(h) || {}).state);
 }
 const loadingFor = h => !C.off && !C.data.has(h) && C.queued.has(h);
 // finished results are kept for the session; running ones and "nothing yet" are asked again
@@ -74,7 +102,7 @@ async function refresh() {
   C.busy = true;
   C.last = Date.now();
   try {
-    const res = await api.status(ask);
+    const res = await api.status(ask, ask.filter(isHot));
     if (!res) return;
     if (res.off) { // GitHub not connected, or not a GitHub repository
       C.off = true; C.repo = null; C.error = '';
@@ -90,6 +118,7 @@ async function refresh() {
     redraw();
     C.busy = false;
     if (C.again) { C.again = false; setTimeout(refresh, 0); }
+    else if (!C.off && !C.hotT && hotWaiting().length) C.hotT = setTimeout(() => { C.hotT = 0; refresh(); }, HOT_TICK);
   }
 }
 
@@ -116,10 +145,12 @@ export function ciDecorate(what) {
     // an expanded branch's details: a bar of the states, the summary, then every check
     for (const box of document.querySelectorAll('.sb-more .sbm-ci')) {
       const h = box.parentElement.dataset.t, r = C.data.get(h), wait = loadingFor(h);
-      const on = wait || !!(r && r.state && r.checks && r.checks.length);
-      box.className = on ? 'sbm-ci sbm-row' : 'sbm-ci';
+      const has = !!(r && r.state && r.checks && r.checks.length), soon = !wait && !has && r && C.repo && isHot(h);
+      box.className = wait || has || soon ? 'sbm-ci sbm-row' : 'sbm-ci';
       box.innerHTML = wait ? `<span class="sbm-ic" title="Checks">${CHECK_IC}</span><div class="sbm-v"><span class="sbm-load"><i class="sbm-spin"></i>Loading checks…</span></div>`
-        : on ? sideChecks(h, r) : '';
+        : has ? sideChecks(h, r)
+        : soon ? `<span class="sbm-ic" title="Checks">${CHECK_IC}</span><div class="sbm-v"><span class="mut" title="Just pushed: GitHub is asked again every few seconds">No checks reported yet</span></div>`
+        : '';
     }
   }
   if (!what || what === 'detail') decorateDetail();

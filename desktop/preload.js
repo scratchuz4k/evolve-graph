@@ -14,9 +14,10 @@ contextBridge.exposeInMainWorld('gitGraph', {
   openInfo: rels => ipcRenderer.invoke('open:info', rels),
 });
 
-// Repository views: GitHub checks for commits ({ok, repo, results: {sha: {state, checks}}} or {off})
+// Repository views: GitHub checks for commits ({ok, repo, results: {sha: {state, checks}}} or {off});
+// hot: just-pushed branch tips, whose "no checks yet" is asked again sooner
 contextBridge.exposeInMainWorld('gitGraphCi', {
-  status: shas => ipcRenderer.invoke('ci:status', shas),
+  status: (shas, hot) => ipcRenderer.invoke('ci:status', shas, hot),
 });
 
 // Home screen only (main.js refuses these from repo pages)

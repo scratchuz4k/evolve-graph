@@ -660,17 +660,18 @@ function ciRepoFor(repo) {
   ciRepos.set(k, { at: Date.now(), p });
   return p;
 }
-ipcMain.handle('ci:status', async (e, shas) => {
+ipcMain.handle('ci:status', async (e, shas, hot) => {
   const R = senderRepo(e);
   if (!R || !Array.isArray(shas)) return null;
   shas = [...new Set(shas.filter(h => typeof h === 'string' && /^[0-9a-f]{40}$/.test(h)))].slice(0, 150);
+  hot = Array.isArray(hot) ? hot.filter(h => shas.includes(h)).slice(0, 10) : []; // just-pushed tips: re-asked sooner
   let token = null;
   try { token = await githubToken(); } catch { /* git's login is gone: same as not connected */ }
   if (!token) return { ok: false, off: 'github' };
   const repo = await ciRepoFor(R.repo);
   if (!repo) return { ok: false, off: 'remote' };
   try {
-    return { ok: true, repo: `${repo.owner}/${repo.name}`, results: await ciResults.get(token, repo, shas) };
+    return { ok: true, repo: `${repo.owner}/${repo.name}`, results: await ciResults.get(token, repo, shas, hot) };
   } catch (err) {
     gitTokenCache = null; // git's login may have been renewed: read it again next time
     return { ok: false, error: err.message };

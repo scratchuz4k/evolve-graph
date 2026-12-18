@@ -136,26 +136,33 @@ async function commitCi(token, repo, sha, fetchImpl) {
   }
 }
 
-/** How long a result is reused: finished for the session, running 30 s, nothing (yet) 2 min. */
-function ciTtl(r) {
+/**
+ * How long a result is reused: finished for the session, running 30 s, nothing (yet) 2 min.
+ * A "hot" commit (a branch tip just pushed) with nothing yet: 15 s, since its checks are about
+ * to appear (GitHub didn't know the commit, or hadn't queued its workflows, when last asked).
+ */
+const CI_HOT_TTL = 15000;
+function ciTtl(r, hot = false) {
   if (r.state === 'pending') return 30000;
-  if (!r.state) return 120000; // not pushed yet, or no checks queued yet
+  if (!r.state) return hot ? CI_HOT_TTL : 120000; // not pushed yet, or no checks queued yet
   return Infinity;
 }
 
 /**
- * Per-commit CI cache: `get(token, repo, shas)` resolves {sha: result}, asking GitHub only for
- * commits not cached or expired, a few at a time. `fetchImpl` and `now` are injectable for tests.
+ * Per-commit CI cache: `get(token, repo, shas, hot)` resolves {sha: result}, asking GitHub only for
+ * commits not cached or expired, a few at a time. `hot`: commits whose "nothing yet" expires
+ * sooner (see ciTtl). `fetchImpl` and `now` are injectable for tests.
  */
 function ciCache({ fetchImpl, now = Date.now, parallel = 6 } = {}) {
   const map = new Map(); // owner/name@sha -> {at, ttl, r}
   return {
-    async get(token, repo, shas) {
+    async get(token, repo, shas, hot = []) {
       const key = sha => `${repo.owner}/${repo.name}@${sha}`.toLowerCase(), out = {}, todo = [];
-      const keep = (sha, r) => { map.set(key(sha), { at: now(), ttl: ciTtl(r), r }); out[sha] = r; };
+      const isHot = new Set(hot);
+      const keep = (sha, r) => { map.set(key(sha), { at: now(), r }); out[sha] = r; };
       for (const sha of shas) {
         const c = map.get(key(sha));
-        if (c && now() - c.at < c.ttl) out[sha] = c.r; else todo.push(sha);
+        if (c && now() - c.at < ciTtl(c.r, isHot.has(sha))) out[sha] = c.r; else todo.push(sha);
       }
       let err = null;
       const work = async () => {

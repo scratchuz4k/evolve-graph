@@ -3,12 +3,12 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 
-const asked = [];
+const asked = [], hots = [];
 let release;
 globalThis.document = { hidden: false, querySelectorAll: () => [], querySelector: () => null };
 globalThis.window = {
   gitGraphCi: {
-    status: shas => { asked.push(shas); return new Promise(r => { release = () => r({ ok: true, repo: 'a/b', results: Object.fromEntries(shas.map(h => [h, { state: 'success', counts: { success: 1 }, checks: [] }])) }); }); },
+    status: (shas, hot) => { asked.push(shas); hots.push(hot); return new Promise(r => { release = () => r({ ok: true, repo: 'a/b', results: Object.fromEntries(shas.map(h => [h, { state: 'success', counts: { success: 1 }, checks: [] }])) }); }); },
   },
 };
 const ci = await import('../web/ci.js');
@@ -34,4 +34,16 @@ test('local tips and recent rows at once, remote tips only from ciPanel', async 
   ci.ciPanel('L1');
   await wait(10);
   assert.equal(asked.length, 2);
+});
+
+test('a remote branch that moved (a push) marks its tip hot: "no checks yet" is asked again sooner', async () => {
+  const refs = tip => [{ type: 'branch', name: 'feat', target: tip }, { type: 'remote', name: 'origin/feat', target: tip }];
+  ci.ciWatch(refs('L1'), [{ h: 'L1', t: 0 }]); // as before: old commit, nothing moved
+  await wait(700);
+  assert.equal(asked.length, 2, 'L1 is known');
+  ci.ciWatch(refs('L2'), [{ h: 'L2', t: 0 }, { h: 'L1', t: 0 }]); // pushed: origin/feat moved to L2
+  await wait(700);
+  assert.deepEqual(asked.at(-1), ['L2']);
+  assert.deepEqual(hots.at(-1), ['L2']);
+  release(); await wait(10);
 });

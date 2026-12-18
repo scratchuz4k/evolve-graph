@@ -129,6 +129,25 @@ test('ciCache keeps finished results, asks again for running ones after 30 s and
   assert.equal(gh.ciTtl({ state: null }), 120000);
 });
 
+test('ciCache asks again after 15 s about a just-pushed commit that had no checks yet', async () => {
+  let t = 0, known = false;
+  const f = fakeFetch({
+    '/check-runs': () => (known ? { total_count: 1, check_runs: [run('build', 'queued', null)] } : { total_count: 0, check_runs: [] }),
+    '/status': { statuses: [] },
+  });
+  const cache = gh.ciCache({ fetchImpl: f, now: () => t });
+  assert.equal((await cache.get('tok', REPO, [SHA, SHA2], [SHA]))[SHA].state, null);
+  assert.equal(f.calls.length, 4);
+  known = true; // the push reached GitHub and its workflow was queued
+  t = 16000;
+  const r = await cache.get('tok', REPO, [SHA, SHA2], [SHA]);
+  assert.equal(r[SHA].state, 'pending', 'the hot commit is asked again');
+  assert.equal(r[SHA2].state, null, 'the other one still waits its 2 min');
+  assert.equal(f.calls.length, 6);
+  assert.equal(gh.ciTtl({ state: null }, true), 15000);
+  assert.equal(gh.ciTtl({ state: 'success' }, true), Infinity);
+});
+
 test('ciCache stops asking about a repository it has no access to', async () => {
   const f = fakeFetch({ '/check-runs': { status: 404 } });
   const shas = Array.from({ length: 10 }, (_, i) => String(i).repeat(40));
