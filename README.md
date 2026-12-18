@@ -129,6 +129,12 @@ Settings, Home and integration logins live in `%APPDATA%\evolve-graph`, so they 
 updates and are shared with a run from source. Logins are encrypted for the Windows user who
 saved them: copying `state.json` to another PC doesn't carry them over; connect there again.
 
+**Updates:** the installed app looks at this repository's GitHub releases shortly after it starts and
+every 4 hours, and downloads a newer version in the background. The bottom bar then offers **Restart to
+update to x.y.z**; it never restarts by itself, and if you ignore it the update is installed when you
+quit. **Help → Check for Updates…** checks now. Versions before 0.2.0 can't update themselves: install
+0.2.0 or later over them once. Updates need the repository to be public; a run from source has none.
+
 **Build the installer:** `cd desktop`, `npm install`, then `npm run dist`: writes
 `desktop\dist\evolve-graph-setup-<version>.exe` (`npm run dist:dir` builds just the unpacked app
 in `dist\win-unpacked`). `server.py` and `web/` are copied next to the app (in `resources\`).
@@ -138,7 +144,8 @@ tests and builds the installer, kept for 30 days as the run's `evolve-graph-setu
 release, bump `version` in `desktop/package.json` (`npm version <x.y.z> --no-git-tag-version` in
 `desktop` updates the lockfile too), commit, then push a tag with the same version:
 `git tag v<x.y.z>`, `git push origin v<x.y.z>`. Once the tests pass, the installer is published on
-the repository's Releases page.
+the repository's Releases page, with the `latest.yml` and `.blockmap` files that installed copies
+read: publishing a release updates everyone who has the app.
 
 ### Run from source
 
@@ -472,13 +479,14 @@ desktop/home.*     Home: views (repository cards, Jira issues + Start work, GitH
 desktop/github.js  GitHub: device-flow sign-in, git's login, who am I, list repositories, pull requests: branch matching, create, search; commit checks (main process only)
 desktop/sentry.js  Sentry: who am I + organizations (regions), projects, unresolved issues, issue + latest event, resolve / ignore, frame paths, project guess (main process only)
 desktop/jira.js    Jira Cloud: who am I, my open issues, boards, tickets, branch names from a template, issue key of a branch, statuses, transitions (main process only)
+desktop/updates.js updates of the installed app: checks, background download, restart (electron-updater; main process only)
 desktop/open.js    Open in VS Code / terminal command lines for WSL and Windows repos (pure, unit tested)
 desktop/launch.js  runs them: IPC open:*, the Open menu, editor + terminal settings (main process only)
 desktop/start.*    welcome / loading / error screen
 desktop/build/icon.ico
 desktop/scripts/install-shortcut.ps1
 scripts/make_icons.py   renders PNG + ICO icons (npm run icons)
-tests/             test_server.py (unittest); layout, conflict, github, github-pulls, github-ci, ci-watch, legacy-token, envcheck, jira, sentry, open, markdown, diffview .test.js (node:test)
+tests/             test_server.py (unittest); layout, conflict, github, github-pulls, github-ci, ci-watch, legacy-token, envcheck, jira, sentry, open, updates, markdown, diffview .test.js (node:test)
 ```
 
 ## API

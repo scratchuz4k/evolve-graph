@@ -71,7 +71,11 @@ jobs:
       - uses: actions/upload-artifact@v7
         with:
           name: evolve-graph-setup
-          path: desktop/dist/evolve-graph-setup-*.exe
+          # latest.yml and the blockmap are what installed copies read to update themselves
+          path: |
+            desktop/dist/evolve-graph-setup-*.exe
+            desktop/dist/evolve-graph-setup-*.exe.blockmap
+            desktop/dist/latest.yml
           if-no-files-found: error
           retention-days: 30
 
@@ -90,4 +94,4 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
-        run: gh release create "$GITHUB_REF_NAME" evolve-graph-setup-*.exe --verify-tag --generate-notes
+        run: gh release create "$GITHUB_REF_NAME" evolve-graph-setup-*.exe evolve-graph-setup-*.exe.blockmap latest.yml --verify-tag --generate-notes

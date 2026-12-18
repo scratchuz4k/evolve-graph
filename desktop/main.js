@@ -22,6 +22,7 @@ const openPaths = require('./open');
 const setupOpen = require('./launch');
 const { legacyDecryptor } = require('./legacy-token');
 const envcheck = require('./envcheck');
+const { canUpdate, createUpdates } = require('./updates');
 
 const IS_WIN = process.platform === 'win32';
 const IS_MAC = process.platform === 'darwin';
@@ -424,6 +425,12 @@ function buildMenu() {
       ],
     },
     { label: 'Window', submenu: [{ role: 'minimize' }, { label: 'Close Window', accelerator: 'CmdOrCtrl+Shift+W', click: (_, w) => w && w.close() }] },
+    {
+      label: 'Help', submenu: [
+        { label: 'Check for Updates…', enabled: !!updates, click: () => updates.check(true) }, // the answer shows in the bottom bar
+        { label: `Version ${app.getVersion()}${updates ? '' : ' (not installed: no updates)'}`, enabled: false },
+      ],
+    },
   ]));
 }
 
@@ -483,6 +490,20 @@ ipcMain.handle('env:inset', (e, px) => {
   const W = homeOf(e);
   if (W) { W.inset = Math.max(0, Math.min(4000, Math.round(+px || 0))); layout(W); }
 });
+
+// ------------------------------------------------------------------ updates (the bottom bar)
+
+let updates = null; // null when this copy can't be updated (run from source, win-unpacked)
+function startUpdates() {
+  if (SMOKE || !canUpdate({ packaged: app.isPackaged, platform: process.platform, exe: process.execPath, name: app.getName(), exists: fs.existsSync })) return;
+  updates = createUpdates({
+    updater: require('electron-updater').autoUpdater,
+    send: s => { for (const W of windows.values()) if (!W.win.isDestroyed()) W.win.webContents.send('upd:changed', s); },
+  });
+  updates.start();
+}
+ipcMain.handle('upd:state', e => (homeOf(e) && updates ? updates.state() : null));
+ipcMain.handle('upd:restart', e => { if (homeOf(e) && updates) updates.restart(); });
 
 // from Home
 const entry = p => ({ path: p, title: path.basename(p) || p, side: locate(p).side });
@@ -1705,6 +1726,7 @@ else {
     loadState();
     // pages only ever need the clipboard (copy commit hash)
     session.defaultSession.setPermissionRequestHandler((_, perm, cb) => cb(perm === 'clipboard-sanitized-write'));
+    startUpdates();
     buildMenu();
     const W = createWindow({ repo: REPO_ARG });
     if (SMOKE) smokeRun(W);

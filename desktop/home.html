@@ -306,12 +306,17 @@
   .erow .fix a { color: var(--acc) }
   #foot { display: flex; align-items: center; gap: 12px; height: 26px; padding: 0 8px; border-top: 1px solid var(--line); background: var(--panel); font-size: 12px; color: var(--mut) }
   #foot .sp { flex: 1 }
-  #envBtn { display: inline-flex; align-items: center; gap: 6px; height: 20px; padding: 0 8px; border: 0; border-radius: 4px; background: none; color: inherit; font: inherit; cursor: pointer }
+  #envBtn, #updBtn { display: inline-flex; align-items: center; gap: 6px; height: 20px; padding: 0 8px; border: 0; border-radius: 4px; background: none; color: inherit; font: inherit; cursor: pointer }
   #envBtn:hover, #envBtn[aria-expanded="true"] { background: var(--hov); color: var(--fg) }
   #envBtn .dot { width: 8px; height: 8px; border-radius: 50%; background: var(--mut) }
   #envBtn.e-ok .dot { background: var(--add) }
   #envBtn.e-bad { color: var(--warn) }
   #envBtn.e-bad .dot { background: var(--warn) }
+  #updBtn[hidden] { display: none }
+  #updBtn:disabled { cursor: default }
+  #updBtn.ready { background: var(--acc); color: #fff; font-weight: 600 }
+  #updBtn.ready:hover { filter: brightness(1.12) }
+  #updBtn.bad { color: var(--warn) }
   #envBtn .n { display: inline-block; margin-right: 6px; min-width: 16px; padding: 0 5px; border-radius: 8px; background: var(--warn); color: #1b1d23; font-size: 11px; font-weight: 700; text-align: center }
 </style>
 </head>
@@ -395,6 +400,7 @@
   <footer id="foot">
     <button id="envBtn" aria-expanded="false" aria-controls="envPanel" title="What evolve-graph needs on this computer: git, Python, WSL"><span class="dot"></span><span id="envTxt">Checking setup…</span></button>
     <span class="sp"></span>
+    <button id="updBtn" hidden></button>
     <span id="footVer"></span>
   </footer>
 </div>

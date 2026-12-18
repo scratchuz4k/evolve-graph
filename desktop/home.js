@@ -1405,6 +1405,25 @@ async function loadEnv(fresh) {
 $('envBtn').addEventListener('click', () => setEnvOpen($('envPanel').hidden));
 $('envX').addEventListener('click', () => setEnvOpen(false));
 $('envRe').addEventListener('click', () => loadEnv(true));
+// ------------------------------------------------------------------ updates (bottom bar)
+// Only the installed app has them. A new version is downloaded in the background, then this offers
+// the restart; ignored, it's installed when the app quits.
+function renderUpd(u) {
+  const b = $('updBtn'), st = u ? u.state : 'idle';
+  const text = {
+    checking: 'Checking for updates…', none: 'Up to date', error: u && `Update failed: ${u.error}`,
+    downloading: u && `Downloading ${u.version}… ${u.percent}%`, ready: u && `Restart to update to ${u.version}`,
+  }[st];
+  b.hidden = !text;
+  b.textContent = text || '';
+  b.disabled = st !== 'ready';
+  b.className = st === 'ready' ? 'ready' : st === 'error' ? 'bad' : '';
+  b.title = st === 'ready' ? 'Closes evolve-graph, installs the new version and opens it again. Or keep working: it is installed when you quit.' : '';
+}
+api.onUpd(renderUpd);
+api.updState().then(renderUpd);
+$('updBtn').addEventListener('click', () => { $('updBtn').disabled = true; api.updRestart(); });
+
 // main keeps repository views above the bar (and the panel while it's open)
 new ResizeObserver(() => api.envInset(Math.ceil($('bottom').getBoundingClientRect().height))).observe($('bottom'));
 

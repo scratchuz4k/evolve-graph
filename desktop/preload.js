@@ -75,6 +75,10 @@ contextBridge.exposeInMainWorld('homeApi', {
   envCheck: fresh => ipcRenderer.invoke('env:check', !!fresh),
   envSeen: key => ipcRenderer.invoke('env:seen', key),
   envInset: px => ipcRenderer.invoke('env:inset', px),
+  // updates of the installed app (bottom bar): {state, version, percent, error}, null when not installed
+  updState: () => ipcRenderer.invoke('upd:state'),
+  updRestart: () => ipcRenderer.invoke('upd:restart'),
+  onUpd: cb => ipcRenderer.on('upd:changed', (_, s) => cb(s)),
 });
 
 // GitHub pull requests in repo views (branch badges, Create pull request); main.js refuses Home
